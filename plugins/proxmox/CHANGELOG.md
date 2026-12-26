@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.2.8] - 2026-12-26
+
+- Label node, VM and container memory readings as **RAM used**. History compares used memory with each sample’s total.
+
 ## [0.2.7] - 2026-12-26
 
 - Show progress while loading connections or resource history.

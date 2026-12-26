@@ -23,7 +23,7 @@ Choose **+ → Proxmox** in a session and select a cluster. Each section has its
 
 ## Read and refresh the charts
 
-Choose **Hour**, **Day** or **Week** for all charts. Give the token permission to read the resource’s history from the Proxmox round-robin database (RRD). Each point is an interval average. **Peak** is the highest of these averages. Gaps mark missing samples.
+Choose **Hour**, **Day** or **Week** for all charts. Give the token permission to read the resource’s history from the Proxmox round-robin database (RRD). Each point is an interval average. **Peak** is the highest of these averages. Gaps mark missing samples. **RAM used** shows the percentage of that sample’s total memory in use, not the percentage free or available.
 
 Hover over or tap a chart for the reading and UTC timestamp. With the chart in focus, use the arrow keys to step between samples. The sample time can differ from the inventory timestamp in the header.
 

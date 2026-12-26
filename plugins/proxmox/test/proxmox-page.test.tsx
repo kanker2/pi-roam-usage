@@ -312,13 +312,16 @@ it("filters resource cards independently, charts nodes and one guest, and switch
 														cpu: 0.15,
 														memused: 3,
 														memtotal: 4,
+														memavailable: 1,
+														memfree: 0,
 														rootused: 2,
 														roottotal: 5,
 														iowait: 0.01,
 														netin: 4096,
 														netout: 256,
-														mem: 4,
+														mem: 2,
 														maxmem: 8,
+														freemem: 6,
 														diskread: 10,
 														diskwrite: 12,
 													},
@@ -339,7 +342,9 @@ it("filters resource cards independently, charts nodes and one guest, and switch
 								status: 200,
 								method: "GET" as const,
 								path: call.path!,
-								body: { data: [{ time: 1_700_000_000, cpu: 0.03, mem: 1, maxmem: 4, diskread: 2048 }] },
+								body: {
+									data: [{ time: 1_700_000_000, cpu: 0.03, mem: 3, maxmem: 4, freemem: 1, diskread: 2048 }],
+								},
 							},
 						};
 					},
@@ -406,9 +411,11 @@ it("filters resource cards independently, charts nodes and one guest, and switch
 		assert.ok(chart('node="pve1"', series));
 	assert.match(history(), /Last sample/);
 	assert.ok(screen.getByText(/Stale · updated/));
-	const inspector = within(document.querySelector('[data-proxmox-node="pve1"]') as HTMLElement).getByRole("slider", {
-		name: "Inspect CPU history",
-	});
+	const nodeCard = within(document.querySelector('[data-proxmox-node="pve1"]') as HTMLElement);
+	const ramInspector = nodeCard.getByRole("slider", { name: "Inspect RAM used history" });
+	assert.equal(ramInspector.getAttribute("aria-description"), "RAM used: mean 75%, peak 75%");
+	assert.match(ramInspector.getAttribute("aria-valuetext") ?? "", /75%$/);
+	const inspector = nodeCard.getByRole("slider", { name: "Inspect CPU history" });
 	assert.equal(inspector.getAttribute("aria-description"), "CPU: mean 20%, peak 45%");
 	assert.match(inspector.getAttribute("aria-valuetext") ?? "", /45%$/);
 	fireEvent.change(inspector, { target: { value: "1" } });
@@ -428,9 +435,15 @@ it("filters resource cards independently, charts nodes and one guest, and switch
 	assert.equal(metricCalls.at(-1)?.workflow, "metrics.vm");
 	assert.equal(metricCalls.at(-1)?.vmid, 117);
 	assert.equal(vm.getAttribute("aria-expanded"), "true");
+	const guestRam = (vmid: string) =>
+		within(document.querySelector(`[data-proxmox-guest="${vmid}"]`) as HTMLElement).getByRole("slider", {
+			name: "Inspect RAM used history",
+		});
+	assert.match(guestRam("117").getAttribute("aria-valuetext") ?? "", /25%$/);
 	await user.click(screen.getByRole("button", { name: "Show details for dns-cache #201" }));
 	await waitFor(() => assert.ok(chart('guest="201"', "diskRead")));
 	assert.deepEqual(containerCalls, ["/nodes/pve1/lxc/201/rrddata"]);
+	assert.match(guestRam("201").getAttribute("aria-valuetext") ?? "", /75%$/);
 	assert.equal(vm.getAttribute("aria-expanded"), "false");
 	assert.ok(!chart('guest="117"', "cpu"));
 	await user.click(screen.getByRole("button", { name: "Hide details for dns-cache #201" }));

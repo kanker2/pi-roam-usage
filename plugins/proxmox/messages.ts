@@ -58,7 +58,7 @@ export const messages = proxmoxPlugin.messages({
 		mean: "Mean",
 		peak: "Peak",
 		cpu: "CPU",
-		ram: "RAM",
+		ram: "RAM used",
 		rootDisk: "Root",
 		ioWait: "I/O wait",
 		netIn: "Net in",

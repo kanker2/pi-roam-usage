@@ -47,7 +47,8 @@ export function buildHistory(raw: unknown, guest: boolean) {
 	}
 	const times = points.map((p) => p.time);
 	const cpu = points.map((p) => fraction(p.cpu, 1));
-	const ram = points.map((p) => (guest ? fraction(p.mem, p.maxmem) : fraction(p.memused, p.memtotal)));
+	// PVE reports used bytes as `memused` on nodes and `mem` on QEMU and LXC guests.
+	const ramUsed = points.map((p) => (guest ? fraction(p.mem, p.maxmem) : fraction(p.memused, p.memtotal)));
 	const root = points.map((p) => fraction(p.rootused, p.roottotal));
 	const io = points.map((p) => fraction(p.iowait, 1));
 	const rx = points.map((p) => reading(p.netin)),
@@ -75,7 +76,7 @@ export function buildHistory(raw: unknown, guest: boolean) {
 			path: sparklinePath(values, WIDTH, HEIGHT, { min: 0, max, times, step }),
 		};
 	}
-	const usage = [line("cpu", cpu), line("ram", ram), ...(guest ? [] : [line("rootDisk", root)])];
+	const usage = [line("cpu", cpu), line("ram", ramUsed), ...(guest ? [] : [line("rootDisk", root)])];
 	const extra = [
 		...(guest ? [line("diskRead", reads, disk, true), line("diskWrite", writes, disk, true)] : [line("ioWait", io)]),
 		line("netIn", rx, network, true),

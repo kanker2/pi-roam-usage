@@ -29,6 +29,34 @@ it("keeps the whole window including zeroes, breaks at missing timestamps and re
 	assert.equal(disk?.path, "");
 });
 
+it("charts rising RAM use for nodes and guests while free and available RAM fall", () => {
+	const node = buildHistory(
+		[
+			{ time: 60, memused: 2, memtotal: 8, memavailable: 6, memfree: 4 },
+			{ time: 120, memused: 3, memtotal: 4, memavailable: 1, memfree: 0 },
+			{ time: 180, memtotal: 4, memavailable: 1, memfree: 0 },
+		],
+		false,
+	);
+	const guest = buildHistory(
+		[
+			{ time: 60, mem: 2, maxmem: 8, freemem: 6 },
+			{ time: 120, mem: 3, maxmem: 4, freemem: 1 },
+			{ time: 180, maxmem: 4, freemem: 1 },
+		],
+		true,
+	);
+	for (const history of [node, guest]) {
+		const ram = history.usage.find((line) => line.label === "ram");
+		assert.ok(ram);
+		assert.deepEqual(ram.values, [0.25, 0.75, null]);
+		assert.equal(ram.mean, 0.5);
+		assert.equal(ram.peak, 0.75);
+		assert.equal(ram.last, 120);
+		assert.equal(ram.path, "M 0.00 17.50 L 80.00 6.50");
+	}
+});
+
 it("keeps paired guest rates on one scale and never extrapolates one sample across the window", () => {
 	const r = buildHistory([{ time: 60, mem: 5, maxmem: 10, diskread: 0, diskwrite: 1234, cpu: 0 }], true);
 	assert.equal(r.usage[1]?.peak, 0.5);
