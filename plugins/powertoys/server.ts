@@ -55,6 +55,7 @@ import {
 	SystemMetersPreference,
 	TerminalDropPastePreference,
 	TimingPanePreference,
+	VoiceDictationPreference,
 } from "./contract.ts";
 import { powertoysPlugin } from "./plugin.ts";
 import { SqlitePreviewCache } from "./preview-cache.ts";
@@ -104,6 +105,7 @@ export default defineFacet((host, self) => {
 		TimingPanePreference,
 		SystemMetersPreference,
 		ComposerResizePreference,
+		VoiceDictationPreference,
 		HideInvitePreference,
 		LinkPreviewsPreference,
 		LocalImagesPreference,

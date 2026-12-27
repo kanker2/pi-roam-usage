@@ -470,18 +470,6 @@ export const ICON_ITEMS: readonly IconManifestItem[] = [
 		summary: "Hypothesis-driven benchmark loops, metric scorecards, keep/revert branch gates, and experiment lab notebooks.",
 		...itemPaths("autoresearch"),
 	},
-	{
-		slug: "voice",
-		title: "Voice dictation",
-		pluginName: "rcarmo.voice",
-		issueNumber: null,
-		tier: "tier3",
-		tierLabel: "STUDIO",
-		roamManifestIcon: "chat_bubble",
-		subtitle: "Composer microphone",
-		summary: "Dictate into the Pi Roam composer using your browser's speech recognition.",
-		...itemPaths("voice"),
-	},
 ];
 
 export const TIER_COLOR_TOKEN: Record<TierId, CellColor> = {
@@ -564,32 +552,6 @@ const PACKAGE_CUBE_SPEC: IconGeometrySpec = {
 
 export const ICON_SPECS: Record<string, IconGeometrySpec> = {
 	_default: PACKAGE_CUBE_SPEC,
-	voice: {
-		wire: [
-			`<rect x="26" y="13" width="12" height="24" rx="6"/>`,
-			`<path d="M21 31a11 11 0 0 0 22 0M32 42v8M25 50h14"/>`,
-		],
-		groups: [
-			{
-				originX: 13,
-				originY: 22,
-				cellSize: 4,
-				cells: [
-					[0, 0, "cyan"],
-					[1, 0, "blue"],
-				],
-			},
-			{
-				originX: 47,
-				originY: 22,
-				cellSize: 4,
-				cells: [
-					[0, 0, "cyan"],
-					[1, 0, "blue"],
-				],
-			},
-		],
-	},
 	brand: {
 		wire: [
 			`<rect x="14" y="14" width="36" height="36" rx="6"/>`,

@@ -196,7 +196,6 @@ When implementing `plugins/<slug>/`:
 | Shipped | `themes` | `rcarmo.themes` | `STUDIO` | `assets/icons/{light,dark}/themes.svg` | `"visibility"` |
 | Shipped | `powertoys` | `rcarmo.powertoys` | `STUDIO` | `assets/icons/{light,dark}/powertoys.svg` | `"build"` |
 | #67 | `viewer` | `rcarmo.viewer` | `STUDIO` | `assets/icons/{light,dark}/viewer.svg` | `"open_in_full"` |
-| Shipped | `voice` | `rcarmo.voice` | `STUDIO` | `assets/icons/{light,dark}/voice.svg` | `"chat_bubble"` |
 | #70 | `webterm` | `rcarmo.webterm` | `STUDIO` | `assets/icons/{light,dark}/webterm.svg` | `"terminal"` |
 | Shipped | `systemmap` | `rcarmo.systemmap` | `STUDIO` | `assets/icons/{light,dark}/systemmap.svg` | `"lan"` |
 | #11 | `proxmox` | `rcarmo.proxmox` | `INFRA` | `assets/icons/{light,dark}/proxmox.svg` | `"computer"` |

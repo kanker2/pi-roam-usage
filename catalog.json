@@ -509,8 +509,8 @@
       "pluginName": "rcarmo.powertoys",
       "packageName": "@rcarmo/pi-roam-plugin-powertoys",
       "title": "PowerToys",
-      "version": "0.7.21",
-      "description": "Choose which remote links and local images to preview in the timeline. Filter the model picker, monitor system resources, inspect session timing and customise panes, terminals, the compose box and browser titles.",
+      "version": "0.7.22",
+      "description": "Choose which remote links and local images to preview in the timeline. Filter the model picker, monitor system resources, inspect session timing, dictate into drafts and customise panes, terminals, the compose box and browser titles.",
       "icon": "build",
       "iconSvg": "plugins/powertoys/icon.svg",
       "default": "off",
@@ -535,6 +535,7 @@
       "tags": [
         "allowlist",
         "composer",
+        "dictation",
         "images",
         "links",
         "models",
@@ -556,7 +557,12 @@
         "login": "rcarmo",
         "url": "https://github.com/rcarmo"
       },
-      "contributors": []
+      "contributors": [
+        {
+          "login": "PepijnSenders",
+          "url": "https://github.com/PepijnSenders"
+        }
+      ]
     },
     {
       "slug": "proxmox",
@@ -962,49 +968,6 @@
         "url": "https://github.com/rcarmo"
       },
       "contributors": []
-    },
-    {
-      "slug": "voice",
-      "pluginName": "rcarmo.voice",
-      "packageName": "@rcarmo/pi-roam-plugin-voice",
-      "title": "Voice dictation",
-      "version": "0.1.0",
-      "description": "Dictate into the Pi Roam composer using your browser's speech recognition.",
-      "icon": "chat_bubble",
-      "iconSvg": "plugins/voice/icon.svg",
-      "default": "off",
-      "path": "plugins/voice",
-      "facets": [
-        "web"
-      ],
-      "requires": [
-        "pi.layout",
-        "pi.transcript"
-      ],
-      "tags": [
-        "accessibility",
-        "composer",
-        "dictation",
-        "speech",
-        "voice"
-      ],
-      "compatibleVersions": "^1.10.0",
-      "homepage": "https://rcarmo.github.io/pi-roam-plugins/plugins/voice/",
-      "install": {
-        "source": "git:github.com/rcarmo/pi-roam-plugins",
-        "enable": "pi-roam plugin on rcarmo.voice"
-      },
-      "updatedAt": "2026-12-27",
-      "owner": {
-        "login": "rcarmo",
-        "url": "https://github.com/rcarmo"
-      },
-      "contributors": [
-        {
-          "login": "PepijnSenders",
-          "url": "https://github.com/PepijnSenders"
-        }
-      ]
     },
     {
       "slug": "webterm",
