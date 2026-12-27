@@ -12,6 +12,7 @@ bindir=/usr/local/lib
 unitdir=/etc/systemd/system
 vardir=/var/lib
 rundir=/run
+selinux_enforce=/sys/fs/selinux/enforce
 bin=$bindir/pi-hydra
 linkhome=$vardir/pi-hydra-link
 workhome=$vardir/pi-hydra
@@ -48,6 +49,21 @@ trusted_path() (
     done
     root_dir /
 )
+# Fedora Atomic-style hosts put /usr/local in the writable /var tree.
+# Allow that one root-owned link, not an arbitrary redirect or symlink chain.
+verified_bindir() (
+    if trusted_path "$bindir"; then printf '%s\n' "$bindir"; return 0; fi
+    case $bindir in */usr/local/lib) :;; *) return 1;; esac
+    local_alias=${bindir%/lib}
+    mutable_local=/var/usrlocal
+    trusted_path "${local_alias%/local}" && [ -L "$local_alias" ] &&
+        [ "$(stat -c %u -- "$local_alias")" = "$root_uid" ] || return 1
+    # Keep a sentinel so command substitution cannot strip bytes from the link target.
+    alias_target=$(readlink -n -- "$local_alias" && printf .) || return 1
+    case $alias_target in "$mutable_local".|../var/usrlocal.) :;; *) return 1;; esac
+    trusted_path "$mutable_local/lib" && [ "$(readlink -e -- "$bindir")" = "$mutable_local/lib" ] || return 1
+    printf '%s\n' "$mutable_local/lib"
+)
 exact_link() { [ -L "$1" ] && [ "$(readlink -- "$1")" = "$2" ]; }
 owned_link() { ! exists "$1" || { [ "$managed" = yes ] && exact_link "$1" "$2"; }; }
 
@@ -82,7 +98,9 @@ esac
 version=$(systemctl show --property=Version --value) || fail 'Cannot reach the systemd system manager.'
 version=${version%%[!0-9]*}
 [ "${version:-0}" -ge 250 ] || fail 'Requires systemd 250 or later.'
-for dir in "$bindir" "$vardir" "$unitdir" "$rundir"; do
+canonical_bindir=$(verified_bindir) || fail "Unsafe or missing system directory: $bindir"
+canonical_bin=$canonical_bindir/pi-hydra
+for dir in "$vardir" "$unitdir" "$rundir"; do
     trusted_path "$dir" || fail "Unsafe or missing system directory: $dir"
 done
 # Serialise installers on an existing, trusted directory inode. No lock file or
@@ -246,6 +264,28 @@ valid_release() (
     done
     [ -z "$run_name" ] || custom_unit "$bin/$vr/$env_service" check
 )
+entrypoint_labels() (
+    [ "$1" != - ] && [ -e "$selinux_enforce" ] || return 0
+    valid_release "$1" || return 1
+    # Fedora's lib_t is for library files, not systemd entrypoints. Use
+    # the standard executable type on these two verified files only. Do
+    # not replace a site-specific domain label or change the system policy.
+    for entry in pi-roam-hydra run-env; do
+        executable=$canonical_bin/$1/$entry
+        context=$(stat -c %C -- "$executable") || return 1
+        IFS=: read -r _ _ type _ <<CONTEXT
+$context
+CONTEXT
+        [ -n "$type" ] || return 1
+        if [ "$type" = lib_t ]; then printf '%s\n' "$entry"; fi
+    done
+)
+label_entrypoints() (
+    for entry in $2; do
+        executable=$canonical_bin/$1/$entry
+        chcon -h -t bin_t -- "$executable" && sync "$executable" || return 1
+    done
+)
 pointer() {
     if ! exists "$bin/$1"; then printf '%s\n' -; return; fi
     [ -L "$bin/$1" ] || return 1
@@ -280,6 +320,23 @@ else
     done
 fi
 
+unit_file() {
+    [ ! -L "$1" ] && [ -f "$1" ] && [ "$(stat -c '%u %a %h' -- "$1")" = "$root_uid 644 1" ]
+}
+owned_unit() (
+    name=$1
+    unit=$unitdir/$name
+    ! exists "$unit" && return 0
+    if [ "$canonical_bin" = "$bin" ]; then owned_link "$unit" "$bin/current/$name" || return 1; return 0; fi
+    [ "$managed" = yes ] && unit_file "$unit" || return 1
+    # A transaction interrupted between unit copies can leave either release's
+    # fragment on disk. Accept only exact bytes from a trusted retained release.
+    for source in "$bin"/release.??????????; do
+        case ${source##*/release.} in *[!a-zA-Z0-9]*) continue;; esac
+        root_dir "$source" && unit_file "$source/$name" && cmp -s -- "$source/$name" "$unit" && return 0
+    done
+    return 1
+)
 check_units() (
     paths=$(systemd-analyze unit-paths) || return 1
     cu_ifs=$IFS; IFS='
@@ -289,7 +346,7 @@ check_units() (
         [ "${d#/}" != "$d" ] || return 1
         for name in $unit_names; do
             if [ "$d" = "$unitdir" ]; then
-                owned_link "$d/$name" "$bin/current/$name" || return 1
+                owned_unit "$name" || return 1
             else
                 ! exists "$d/$name" || return 1
             fi
@@ -326,7 +383,8 @@ check_loaded() (
 '
     for line in $output; do
         case $line in
-            "FragmentPath=$unitdir/$1"|"FragmentPath=$bin/current/$1"|"FragmentPath=$bin/"release.??????????"/$1") return 0;;
+            "FragmentPath=$unitdir/$1"|"FragmentPath=$bin/current/$1"|"FragmentPath=$bin/"release.??????????"/$1"|\
+            "FragmentPath=$canonical_bin/current/$1"|"FragmentPath=$canonical_bin/"release.??????????"/$1") return 0;;
         esac
     done
     return 1
@@ -390,7 +448,7 @@ ENTRY
     case $home in /*) :;; *) return 1;; esac
     [ "$home" != / ] && [ "$home" = "$(readlink -e -- "$home")" ] && [ -d "$home" ] &&
         [ "$(stat -c %u -- "$home")" = "$uid" ] || return 1
-    for reserved in "$bin" "$linkhome" "$workhome" "$unitdir" "$rundir"; do
+    for reserved in "$bin" "$canonical_bin" "$linkhome" "$workhome" "$unitdir" "$rundir"; do
         # No alias to, descendant of, or ancestor containing managed state.
         case "$home/" in "$reserved/"*) return 1;; esac
         case "$reserved/" in "$home/"*) return 1;; esac
@@ -593,13 +651,31 @@ configure_link() {
         exact_link "$1" "$2" && rm -- "$1" && sync "${1%/*}"
     fi
 }
+configure_unit() (
+    name=$1
+    release=$2
+    unit=$unitdir/$name
+    if [ "$canonical_bin" = "$bin" ]; then
+        enabled=0
+        if [ "$release" != - ]; then enabled=1; fi
+        configure_link "$unit" "$bin/current/$name" "$enabled" || return 1
+        return 0
+    fi
+    # /var can mount after systemd starts loading units on OSTree. Keep these
+    # fragments in /etc; the services themselves declare their mount needs.
+    owned_unit "$name" || return 1
+    if [ "$release" = - ]; then rm -f -- "$unit" && sync "$unitdir" || return 1; return 0; fi
+    source=$bin/$release/$name
+    if unit_file "$unit" && cmp -s -- "$source" "$unit"; then return 0; fi
+    staged=$(mktemp "$unitdir/.pi-hydra-unit.XXXXXXXXXX") || return 1
+    trap 'rm -f -- "$staged"' EXIT
+    install -m 644 -- "$source" "$staged" && sync "$staged" && mv -fT -- "$staged" "$unit" && sync "$unitdir"
+)
 configure() {
-    # Release holds all three units and both binaries. Switching that one
-    # pointer publishes the new files together. Do not daemon-reload a mix.
+    # Keep the transaction until every fragment is installed and the manager
+    # has reloaded. Recovery rewinds both the release pointers and the units.
     set_pointer current "$1" && set_pointer previous "$2" || return 1
-    unit_flag=0
-    if [ "$1" != - ]; then unit_flag=1; fi
-    for cu in $unit_names; do configure_link "$unitdir/$cu" "$bin/current/$cu" "$unit_flag" || return 1; done
+    for cu in $unit_names; do configure_unit "$cu" "$1" || return 1; done
     configure_link "$boot_link" "$unitdir/$link" "$3" &&
         configure_link "$boot_socket" "$unitdir/$env_socket" "$4" && systemctl daemon-reload
 }
@@ -627,6 +703,9 @@ restore() (
     [ "$old" = - ] || valid_release "$old" || return 1
     [ "$oldprev" = - ] || valid_release "$oldprev" || return 1
     case $bl$bs$al$as in [01][01][01][01]) :;; *) return 1;; esac
+    if ! { labels=$(entrypoint_labels "$old") && label_entrypoints "$old" "$labels"; }; then
+        printf '%s\n' 'Hydra: could not repair SELinux labels on the previous release during recovery.' >&2
+    fi
     stop_units || return 1
     if [ -n "$original" ]; then
         [ -n "$destination" ] && { [ "$old_receipt" = yes ] || hex "$old_receipt" 64; } || return 1
@@ -796,9 +875,24 @@ case $action in
         new=-; next_previous=-;;
 esac
 
+label_error='Could not set the SELinux executable labels. Check the installed file contexts and chcon.'
+labels=$(entrypoint_labels "$new") || fail "$label_error"
+label_restart=no
+if exists "$bin/.label-restart"; then
+    private_file "$bin/.label-restart" && [ "$(cat "$bin/.label-restart")" = yes ] || fail 'Invalid SELinux restart marker.'
+    label_restart=yes
+fi
+if [ "$new" = "$current" ] && [ -n "$labels" ] && [ "$label_restart" = no ]; then
+    # Relabelling does not change the domain of a process already running.
+    # Keep restart intent separate from the activation journal: if chcon
+    # fails we must still be able to roll back or uninstall without it.
+    write_metadata .label-restart yes
+    label_restart=yes
+fi
+label_entrypoints "$new" "$labels" || fail "$label_error"
 bl=$old_bl; bs=$old_bs; al=$old_al; as=$old_as
 case $action in pair) bl=1; bs=1; al=1; as=1;; uninstall) bl=0; bs=0; al=0; as=0;; esac
-if [ "$new $bl $bs $al $as $needs_ticket" != "$current $old_bl $old_bs $old_al $old_as no" ]; then
+if [ "$new $bl $bs $al $as $needs_ticket" != "$current $old_bl $old_bs $old_al $old_as no" ] || [ "$label_restart" = yes ]; then
     write_metadata .transaction "$current $previous $old_bl $old_bs $old_al $old_as$route_change"
     transaction=yes
     stop_units || fail 'Could not stop the old Hydra deployment.'
@@ -822,6 +916,7 @@ if [ "$new $bl $bs $al $as $needs_ticket" != "$current $old_bl $old_bs $old_al $
         fi
     fi
     configure "$new" "$next_previous" "$bl" "$bs" && start_units "$al" "$as" || fail 'Could not activate Hydra.'
+    if [ "$label_restart" = yes ]; then rm -- "$bin/.label-restart" && sync "$bin"; fi
     clear_transaction
     transaction=no
     if [ -n "$route_change" ]; then link_file clean; fi

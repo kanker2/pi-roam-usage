@@ -2,6 +2,7 @@
 //! exactly one pi-env session; a replacement link never replays input.
 mod admission;
 mod blocking;
+mod diagnostics;
 mod metrics;
 mod route;
 mod state;
@@ -10,6 +11,7 @@ use route::Route;
 use admission::{Attempt, CLAIM_WAIT, NEW_HELLO, Pending, RETRY};
 use anyhow::{Context, Result, bail, ensure};
 use blocking::Lane;
+use diagnostics::{Event, GuestDiagnostics, GuestStage, ParentDiagnostics, RelayHealth};
 use iroh::{
     Endpoint, EndpointAddr, EndpointId, SecretKey,
     endpoint::{Builder, Connection, Incoming, QuicTransportConfig, RecvStream, SendStream},
@@ -60,6 +62,7 @@ struct PeerHints {
 
 struct Parent {
     state: State,
+    diagnostics: ParentDiagnostics,
     links: Mutex<HashMap<String, Arc<Link>>>,
     hints: Mutex<PeerHints>,
     watch_io: Lane,
@@ -75,6 +78,7 @@ impl Parent {
         let peers = state.pinned_peers().unwrap_or_default();
         Ok(Self {
             state,
+            diagnostics: ParentDiagnostics::default(),
             links: Mutex::default(),
             hints: Mutex::new(PeerHints { peers, revision: 0 }),
             watch_io: Lane::start("watch")?,
@@ -220,6 +224,7 @@ async fn register(
     parent: Arc<Parent>,
     paired: bool,
     deadline: Instant,
+    failure: &mut Event,
 ) -> Result<()> {
     let hello_deadline = if paired {
         deadline
@@ -235,6 +240,7 @@ async fn register(
     .await??;
     ensure!(hello.len() == 32 + TICKET_LEN, "bad hello");
     let id = slot(&hello[..32])?.to_owned();
+    *failure = Event::ClaimFailed;
     conn.set_max_concurrent_bi_streams(0u32.into()); // No agent-initiated sessions.
     let deadline = deadline.min(Instant::now() + CLAIM_WAIT);
     let (attempt, _cancel) = Attempt::new(deadline);
@@ -255,6 +261,7 @@ async fn register(
                 }
                 sleep(RETRY).await;
             }
+            *failure = Event::AckFailed;
             attempt.check()?;
             send.write_all(b"ok").await?;
             send.finish()?;
@@ -284,18 +291,28 @@ async fn accept(
 ) {
     // Full authenticated handshake only; no admission in replayable 0-RTT.
     let Ok(Ok(conn)) = timeout_at(deadline, incoming).await else {
+        parent.diagnostics.note(Event::HandshakeFailed);
         return;
     };
     drop(handshake);
+    parent.diagnostics.note(Event::HandshakeComplete);
     let mut rejection = Unadmitted(Some(conn));
     let conn = rejection.0.as_ref().unwrap();
     let peer = conn.remote_id();
     let paired = parent.hints.lock().unwrap().peers.contains(&peer);
     let Some(_hello) = pending.acquire(peer, paired) else {
+        parent.diagnostics.note(Event::HelloFull);
         return;
     };
-    if register(conn, parent, paired, deadline).await.is_ok() {
+    let mut failure = Event::HelloFailed;
+    if register(conn, parent.clone(), paired, deadline, &mut failure)
+        .await
+        .is_ok()
+    {
         rejection.0.take();
+        parent.diagnostics.note(Event::AckSent);
+    } else {
+        parent.diagnostics.note(failure);
     }
 }
 
@@ -340,6 +357,7 @@ async fn open(
     header: OwnedSemaphorePermit,
     channels: Arc<Semaphore>,
     probes: Arc<Semaphore>,
+    relay: impl FnOnce() -> RelayHealth,
 ) -> Result<()> {
     let mut buf = [0; 32];
     // Normal frames start with a hex slot. A ? prefix requests a read-only
@@ -348,13 +366,20 @@ async fn open(
         let first = local.read_u8().await?;
         if matches!(first, b'?' | b'H' | b'T' | b'W') {
             local.read_exact(&mut buf).await?;
-        } else {
+        } else if first != b'!' {
             buf[0] = first;
             local.read_exact(&mut buf[1..]).await?;
         }
         Ok::<_, io::Error>(first)
     })
     .await??;
+    if probe == b'!' {
+        let _probe = probes.try_acquire_owned()?;
+        drop(header);
+        let report = parent.diagnostics.report(relay());
+        timeout(WAIT, local.write_all(report.as_bytes())).await??;
+        return Ok(());
+    }
     let id = slot(&buf)?.to_owned();
     if matches!(probe, b'?' | b'H' | b'T' | b'W') {
         let _probe = probes.try_acquire_owned()?;
@@ -388,7 +413,12 @@ async fn watch(parent: Arc<Parent>) -> Result<()> {
     }
 }
 
-async fn run_parent(endpoint: Endpoint, socket: UnixListener, parent: Arc<Parent>) -> Result<()> {
+async fn run_parent(
+    endpoint: Endpoint,
+    socket: UnixListener,
+    parent: Arc<Parent>,
+    relay_enabled: bool,
+) -> Result<()> {
     let handshakes = Arc::new(Semaphore::new(MAX_HANDSHAKES));
     let pending = Arc::new(Pending::default());
     let channels = Arc::new(Semaphore::new(MAX_LOCAL));
@@ -418,11 +448,13 @@ async fn run_parent(endpoint: Endpoint, socket: UnixListener, parent: Arc<Parent
             incoming = endpoint.accept() => {
                 let incoming = incoming.context("endpoint closed")?;
                 if !incoming.remote_addr_validated() {
-                    let _ = incoming.retry();
+                    let event = if incoming.retry().is_ok() { Event::Retry } else { Event::RetryFailed };
+                    parent.diagnostics.note(event);
                     continue;
                 }
                 let Ok(permit) = handshakes.clone().try_acquire_owned() else {
                     incoming.refuse();
+                    parent.diagnostics.note(Event::HandshakeFull);
                     continue;
                 };
                 tokio::spawn(accept(incoming, parent.clone(), permit, pending.clone(), Instant::now() + WAIT));
@@ -433,8 +465,9 @@ async fn run_parent(endpoint: Endpoint, socket: UnixListener, parent: Arc<Parent
                 let parent = parent.clone();
                 let channels = channels.clone();
                 let probes = probes.clone();
+                let endpoint = endpoint.clone();
                 tokio::spawn(async move {
-                    let _ = open(local, parent, permit, channels, probes).await;
+                    let _ = open(local, parent, permit, channels, probes, || RelayHealth::read(&endpoint, relay_enabled)).await;
                 });
             }
             result = &mut check => return result,
@@ -443,7 +476,7 @@ async fn run_parent(endpoint: Endpoint, socket: UnixListener, parent: Arc<Parent
     }
 }
 
-async fn parent(endpoint: Endpoint, state: State) -> Result<()> {
+async fn parent(endpoint: Endpoint, state: State, relay_enabled: bool) -> Result<()> {
     // The identity flock covers duplicate starts; also check for a listener
     // from a legacy daemon that doesn't hold that lock.
     match fs::symlink_metadata("connect") {
@@ -461,7 +494,13 @@ async fn parent(endpoint: Endpoint, state: State) -> Result<()> {
     state
         .transaction()?
         .publish_id(&endpoint.id().to_string())?;
-    run_parent(endpoint, socket, Arc::new(Parent::new(state)?)).await
+    run_parent(
+        endpoint,
+        socket,
+        Arc::new(Parent::new(state)?),
+        relay_enabled,
+    )
+    .await
 }
 
 async fn dial(
@@ -469,12 +508,15 @@ async fn dial(
     addr: EndpointAddr,
     id: &str,
     offer: &[u8],
+    stage: &mut GuestStage,
 ) -> Result<Connection> {
     let conn = endpoint.connect(addr, ALPN).await?;
+    *stage = GuestStage::Hello;
     let (mut send, mut recv) = conn.open_bi().await?;
     send.write_all(id.as_bytes()).await?;
     send.write_all(offer).await?;
     send.finish()?;
+    *stage = GuestStage::Acknowledgement;
     ensure!(recv.read_to_end(2).await? == b"ok", "not admitted");
     Ok(conn)
 }
@@ -526,14 +568,31 @@ async fn agent(key: SecretKey, local: &str, state: Arc<State>, socket: Arc<str>)
     ensure!(fields.next().is_none(), "invalid parent file");
     let addr = route.destination(peer);
     let endpoint = bind(key, route.builder(local, false)?, false).await?;
+    let relay = || RelayHealth::read(&endpoint, matches!(route, Route::Relayed { .. }));
+    let diagnostics = GuestDiagnostics::start();
     let mut step = 0;
     loop {
+        let mut stage = GuestStage::Offer;
+        let mut timed_out = false;
         let healthy = async {
             let state_io = state.clone();
             let offer = spawn_blocking(move || state_io.offer()).await??;
-            let conn = timeout(WAIT, dial(&endpoint, addr.clone(), id, offer.bytes())).await??;
+            stage = GuestStage::Connect;
+            let result = timeout(
+                WAIT,
+                dial(&endpoint, addr.clone(), id, offer.bytes(), &mut stage),
+            )
+            .await;
+            timed_out = result.is_err();
+            let conn = result??;
+            stage = GuestStage::Persist;
+            let has_invite = offer.has_invite();
             let state_io = state.clone();
             spawn_blocking(move || state_io.acknowledge(offer)).await??;
+            if has_invite {
+                diagnostics.note(GuestStage::Paired, relay(), false);
+            }
+            stage = GuestStage::LinkClosed;
             let uptime = Instant::now();
             let _ = run_agent(conn, socket.clone()).await;
             Ok::<_, anyhow::Error>(uptime.elapsed() >= Duration::from_secs(60))
@@ -545,7 +604,7 @@ async fn agent(key: SecretKey, local: &str, state: Arc<State>, socket: Arc<str>)
         let (min, max) = retry_bounds(step);
         let delay = rand::random_range(min..=max);
         step = (step + 1).min(MAX_BACKOFF_STEP);
-        eprintln!("Hydra: parent unavailable or link closed; retrying");
+        diagnostics.note(stage, relay(), timed_out);
         sleep(Duration::from_millis(delay)).await;
     }
 }
@@ -609,7 +668,7 @@ async fn run() -> Result<()> {
         None => {
             let route = Route::parent(state.distribution()?.as_deref())?;
             let endpoint = bind(key, route.builder(addr, true)?, true).await?;
-            parent(endpoint, state).await
+            parent(endpoint, state, matches!(route, Route::Relayed { .. })).await
         }
         Some(socket) => agent(key, addr, Arc::new(state), Arc::from(socket.as_str())).await,
     }
