@@ -29,9 +29,10 @@ import {
 	type SideTabNameProps,
 	sidePart,
 } from "@earendil-works/pi-roam/v1/web/transcript";
-import { memo, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { closableSidePaneIds } from "../../shared/pane-close/pane-close.ts";
 import { type SendTarget, usePaneSend } from "../../shared/send-to-agent/send-to-agent.tsx";
+import { usePaneSendDeadline } from "../../shared/send-to-agent/use-deadline.ts";
 import { TransferPicker } from "../../shared/transfer-picker/transfer-picker.tsx";
 import {
 	DAY,
@@ -217,19 +218,7 @@ const Repository = memo(function Repository({
 		const end = expiry(item);
 		if (end > checkedAt) nextExpiry = Math.min(nextExpiry, end);
 	}
-	const [, invalidateShare] = useReducer((tick: number) => tick + 1, 0);
-	useEffect(() => {
-		if (!Number.isFinite(nextExpiry)) return;
-		// Close previews at the first visible item's deadline, independently of the age display tick.
-		let timer: ReturnType<typeof setTimeout>;
-		const wake = () => {
-			const remaining = nextExpiry - Date.now();
-			if (remaining > 0) timer = setTimeout(wake, remaining);
-			else invalidateShare();
-		};
-		wake();
-		return () => clearTimeout(timer);
-	}, [nextExpiry]);
+	usePaneSendDeadline(nextExpiry);
 	const age = (at: number) => {
 		const minutes = Math.max(0, Math.floor((now - at) / 60_000));
 		return minutes < 60 ? t("ageMinutes", minutes) : t("ageHours", Math.floor(minutes / 60));

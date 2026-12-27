@@ -1,6 +1,6 @@
 # Agent pane controls and collaboration
 
-The catalogue has 17 session side panes and two workspace Things. Each has an agent open path and a close request. Themes and Telemetry have settings but no session pane of their own. An agent can inspect both without opening personal preferences.
+The catalogue has 18 session side panes and two workspace Things. Each has an agent open path and a close request. Themes and Telemetry have settings but no session pane of their own. An agent can inspect both without opening personal preferences.
 
 ## Open and close a view
 
@@ -10,7 +10,7 @@ Use `pi__things__workspace__open({ thing })` to open a Thing by ID. The two plug
 
 ## Choose what to share
 
-**Send to Agent** opens a preview in 15 side panes and Sample counter. A person reviews the snapshot, can add a note, then chooses **Send** to queue a follow-up. In the main conversation, **Post to chat** shares the same message without starting a turn. Chat is not private from the agent: it can appear in the next digest. Plan and System Map keep their own structured actions.
+**Send to Agent** opens a preview in 16 side panes and Sample counter. A person reviews the snapshot, can add a note where offered, then chooses **Send** to queue a follow-up. In the main conversation, **Post to chat** shares the same message without starting a turn. Chat is not private from the agent: it can appear in the next digest. Plan and System Map keep their own structured actions.
 
 Opening a pane does not grant access to its data. Sending a snapshot makes the included text visible to conversation readers even if they cannot open the source. Check paths, excerpts and notes for sensitive details. Detached Files viewers do not infer a conversation from the active tab.
 
@@ -19,6 +19,7 @@ Opening a pane does not grant access to its data. Sending a snapshot makes the i
 | [Draw.io](plugins/drawio/) | `rcarmo__drawio__diagram__open` | `rcarmo__drawio__diagram__close` | File and current page reference, not XML or cells. Target by path. Local drafts, revision check on save. |
 | [Dream](plugins/dream/) | `rcarmo__dream__pane__open` | `rcarmo__dream__pane__close` | An owner selects one search passage with a revision citation. No other hits or consolidation history. Storage, index rebuilds and consolidation are owner-only in preferences. |
 | [Editor](plugins/editor/) | `rcarmo__editor__open` | `rcarmo__editor__close` | File reference and optional short source selection. Target by path. Filename picks replace the current clean tab. Browsing a folder leaves the draft in place. Source and Live preview share a local draft. Only Source can send Markdown selections. Live preview edits properties and table cells in place. Agent close skips open property forms, dirty drafts and saves in progress. Conflict checks on save and overwrite. |
+| [Gitea Tracker](plugins/gitea/) | `rcarmo__gitea__pane__open` | `rcarmo__gitea__pane__close` | Pi owners view and configure tracker data and confirm repository writes in the UI. Agent close skips active write drafts and confirmations. Sharing a visible issue or PR sends only its reviewed URL. It requires Send access to the pane’s conversation, a public observation on this server run less than an hour old, and a fresh anonymous check of the repository and item when submitted. |
 | [GitHub Tracker](plugins/github/) | `rcarmo__github__pane__open` | `rcarmo__github__pane__close` | Row action shares only the confirmed URL of a visible issue or PR. Requires Pi ownership, Send access to the pane’s conversation, and a successful public visibility check less than an hour old on this server run. A stale, expired or hidden item loses its action and preview. |
 | [Goals](plugins/goals/) | `rcarmo__goals__pane__open` | `rcarmo__goals__pane__close` | Live session objective, status and turn count. Excludes drafts, rubric and checkpoints. Local edits check the goal revision. Activating or resuming starts a turn only when the conversation is idle. Raising, clearing or resetting limits and resuming terminal goals require pane send access. |
 | [Images](plugins/images/) | No pane | No pane | Agent-only `rcarmo__images__tools__help`, `rcarmo__images__tools__process` and `rcarmo__images__tools__magick`. Work is required for workspace file operations. No interactive surface or Send action. |
