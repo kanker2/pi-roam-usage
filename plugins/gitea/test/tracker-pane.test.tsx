@@ -714,6 +714,12 @@ it("keeps wrapped commit text beside the hash and activates its icon", async (te
 			assert.ok(repo.scrollWidth <= repo.clientWidth + 1);
 			assert.ok(button.getBoundingClientRect().width >= 24);
 			assert.ok(button.getBoundingClientRect().height >= 24);
+			// The icon is a column beside the commit, level with the hash, never wrapped below it.
+			const icon = button.getBoundingClientRect();
+			const first = hash.getBoundingClientRect();
+			assert.ok(icon.left >= link.getBoundingClientRect().right, `${viewport.width}px ${scheme}: icon beside text`);
+			assert.ok(icon.top < first.bottom, `${viewport.width}px ${scheme}: icon level with hash`);
+			assert.ok(icon.bottom > first.top, `${viewport.width}px ${scheme}: icon level with hash`);
 		}
 	}
 	link.focus();

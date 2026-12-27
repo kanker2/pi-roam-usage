@@ -499,7 +499,7 @@ const Repository = memo(function Repository({
 									);
 									return (
 										<li key={sha}>
-											<div className={styles.activityRow}>
+											<div className={`${styles.activityRow} ${styles.commitRow}`}>
 												<div className={styles.rowText}>
 													{link ? (
 														<a
