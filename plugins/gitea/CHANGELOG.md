@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.2.5] - 2026-12-27
+
+- Keep the commit diff icon in its own column beside the hash instead of wrapping it below the commit in narrow panes.
+
 ## [0.2.4] - 2026-12-27
 
 - Fix the tracker pane failing to build when loading the commit diff icon.

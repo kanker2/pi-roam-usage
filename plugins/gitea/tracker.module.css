@@ -271,6 +271,9 @@
 .rowControls:empty {
 	display: none;
 }
+.commitRow {
+	align-items: start;
+}
 .rowAge {
 	grid-area: age;
 	min-inline-size: 3em;
@@ -417,4 +420,14 @@
 }
 .codeActivity section {
 	min-inline-size: 0;
+}
+/* A commit keeps its diff icon in its own column beside the hash at every width. */
+@container (width < 31rem) {
+	.activityRow.commitRow {
+		grid-template-areas: "text controls age";
+		grid-template-columns: minmax(0, 1fr) auto max-content;
+	}
+	.commitRow .rowControls {
+		margin-block-start: 0;
+	}
 }
