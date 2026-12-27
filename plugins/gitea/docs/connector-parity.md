@@ -9,7 +9,7 @@ The Tracker now brings recent private code changes into the owner pane. The phas
 | `comments`, `reviews` and `pull-files` | On-demand conversation comments, review state and code comment counts, and changed filenames, status and line counts. Add pull request base, head and merge base when supplied. Excerpts are bounded. | Phase 2: paginated inspection where the Gitea route supports it. Keep a response cap for unpaged comments. |
 | `comment`: request a conversation comment | No comment write. | Phase 3: a separate owner-reviewed, single-use comment proposal. |
 | Session access to selected operations | No private agent reads. The existing public URL-only sharing check is unchanged. | Phase 2: owner opt-in for read operations for chosen repositories in a particular session. |
-| `push` through the optional Connector access plugin | No push route. Commits and diffs describe repository history. | Phase 4: a separately reviewed Git push workflow. |
+| `push` through the optional Connector access plugin | No push route. Recorded branch pushes are read-only activity. | Phase 4: a separately reviewed Git push workflow. |
 
 Tracker additions beyond the original connector include the refresh schedule, 30-day charts, default-branch commits, published releases, on-demand text diffs, and the existing reviewed create, fork and metadata edit actions.
 

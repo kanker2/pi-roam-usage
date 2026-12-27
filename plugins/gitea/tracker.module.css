@@ -324,3 +324,13 @@
 		flex-wrap: wrap;
 	}
 }
+
+.codeActivity {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+	align-items: start;
+	gap: var(--gap);
+}
+.codeActivity section {
+	min-inline-size: 0;
+}

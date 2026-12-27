@@ -51,6 +51,18 @@ it("exercises the native tracker RPC, redacts the sealed token, and checks anony
 		if (path === "/api/v1/repos/team/demo") return Promise.resolve(Response.json(repo));
 		if (path === "/api/v1/repos/team/demo/issues")
 			return Promise.resolve(Response.json([issue], { headers: { "x-total-count": "1" } }));
+		if (path === "/api/v1/repos/team/demo/activities/feeds") {
+			const row = {
+				id: 15,
+				created: stamp,
+				op_type: "commit_repo",
+				ref_name: "refs/heads/feature/fixture",
+				repo,
+				act_user: { login: "fixture-bot", email: "private@example.test" },
+				content: JSON.stringify({ Len: 2, Commits: [{ Message: "never expose fixture content" }] }),
+			};
+			return Promise.resolve(Response.json([row], { headers: { "x-total-count": "1" } }));
+		}
 		if (path === "/api/v1/repos/team/demo/issues/7") return Promise.resolve(Response.json(issue));
 		if (path === "/api/v1/repos/team/demo/issues/7/comments") {
 			return Promise.resolve(Response.json([{ id: 1, body: "Fixture private comment", created_at: stamp }]));
@@ -84,10 +96,21 @@ it("exercises the native tracker RPC, redacts the sealed token, and checks anony
 		assert.equal(state.rows[0]?.items[0]?.title, "Issue fixture");
 		assert.equal(state.rows[0]?.items[0]?.state, "draft");
 		assert.equal(state.rows[0]?.items[0]?.comments, 1);
-		assert.doesNotMatch(JSON.stringify(state), /fixture-not-a-real-token|Fixture private body/);
+		assert.deepEqual(state.rows[0]?.pushes, {
+			rows: [{ id: 15, branch: "feature/fixture", at: Date.parse(stamp), author: "fixture-bot", count: 2 }],
+			limited: false,
+		});
+		assert.deepEqual(
+			requests.filter(({ path }) => path.endsWith("/activities/feeds")),
+			[{ path: "/api/v1/repos/team/demo/activities/feeds", auth: `token ${token}`, method: "GET" }],
+		);
+		assert.doesNotMatch(
+			JSON.stringify(state),
+			/fixture-not-a-real-token|Fixture private body|private@example.test|never expose fixture content/,
+		);
 		assert.doesNotMatch(
 			await readFile(join(server.dataDir, "gitea", "tracker.json"), "utf8"),
-			/fixture-not-a-real-token/,
+			/fixture-not-a-real-token|private@example.test|never expose fixture content/,
 		);
 		assert.equal(
 			await tracker.checkPublic({ binding: state.binding, repo: "team/demo", number: 7, pr: true }, call),

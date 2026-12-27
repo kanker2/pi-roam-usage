@@ -45,6 +45,21 @@ const commits = obj({
 		max: ACTIVITY_LIMIT,
 	}),
 });
+const pushes = obj({
+	rows: arr(
+		obj({ id: int({ min: 1 }), branch: str({ max: 1024 }), author: opt(str({ max: 100 })), count, at: int() }),
+		{ max: ACTIVITY_LIMIT },
+	),
+	limited: bool(),
+});
+export type Pushes = Static<typeof pushes>;
+const feed = obj({
+	status: union([lit("ready"), lit("failed"), lit("unavailable"), lit("no-code"), lit("no-branch"), lit("empty")]),
+	at: opt(int()), // last successful read; preserved only for retryable failures
+});
+export type Feed = Static<typeof feed>;
+const codeActivity = obj({ commits: feed, pushes: feed });
+export type CodeActivity = Static<typeof codeActivity>;
 const releases = arr(obj({ id: int(), tag: str({ max: 280 }), title: str({ max: 280 }), at: int() }), {
 	max: ACTIVITY_LIMIT,
 });
@@ -119,6 +134,8 @@ const repo = obj({
 	active: int(),
 	items: arr(item),
 	commits: opt(commits),
+	pushes: opt(pushes),
+	code: opt(codeActivity),
 	releases: opt(releases),
 	days: arr(daily),
 	partial: bool(),
@@ -195,13 +212,14 @@ export function recentActivity(row: Repo, now: number): Repo {
 		...row,
 		items: row.items.filter((item) => item.updated >= now - DAY),
 		...(row.commits && { commits: { ...row.commits, rows: row.commits.rows.filter(({ at }) => at >= now - DAY) } }),
+		...(row.pushes && { pushes: { ...row.pushes, rows: row.pushes.rows.filter(({ at }) => at >= now - DAY) } }),
 		...(row.releases && { releases: row.releases.filter(({ at }) => at >= now - DAY) }),
 	};
 }
 
 export function recent(rows: readonly Repo[], now: number) {
 	return rows
-		.filter((row) => row.active >= now - DAY)
+		.slice()
 		.sort((a, b) => b.active - a.active)
 		.map((row) => recentActivity(row, now));
 }

@@ -8,6 +8,7 @@ import {
 	DAY,
 	type Daily,
 	type DiffTarget,
+	type Feed,
 	type Repo,
 	recentActivity,
 	type Selection,
@@ -23,6 +24,7 @@ type Disk = {
 	connection: Connection | null;
 	settings: Settings;
 	settingsRevision: number;
+	activityVersion?: number;
 	last: number;
 	rows: Repo[];
 	failed: string[];
@@ -31,11 +33,13 @@ type Client = Pick<GiteaApi, "account" | "collect" | "discover" | "write" | "pub
 	readonly rateUntil?: number;
 };
 const hour = 3_600_000;
+const ACTIVITY_VERSION = 1;
 const defaults = (): Settings => ({ repos: [], enabled: true, start: 0, end: 0 });
 const zero = (): Disk => ({
 	connection: null,
 	settings: defaults(),
 	settingsRevision: 0,
+	activityVersion: ACTIVITY_VERSION,
 	last: 0,
 	rows: [],
 	failed: [],
@@ -75,6 +79,10 @@ export function rowFor(now: number, find: Collected, previous?: Repo): Repo {
 			pulls: find.partial ? null : created.filter((item) => item.pr).length,
 		};
 	});
+	const commits = find.code.commits.status === "failed" ? previous?.commits : find.commits;
+	const pushes = find.code.pushes.status === "failed" ? previous?.pushes : find.pushes;
+	const feed = (current: Feed, last: number | undefined): Feed =>
+		current.status === "failed" && last !== undefined ? { ...current, at: last } : current;
 	return {
 		name: find.repo.name,
 		description: find.repo.description,
@@ -84,13 +92,19 @@ export function rowFor(now: number, find: Collected, previous?: Repo): Repo {
 		active: Math.max(
 			0,
 			...find.items.map(({ updated }) => updated),
-			...(find.commits?.rows.map(({ at }) => at) ?? []),
+			...(commits?.rows.map(({ at }) => at) ?? []),
+			...(pushes?.rows.map(({ at }) => at) ?? []),
 			...(find.releases?.map(({ at }) => at) ?? []),
 		),
 		partial: find.partial,
 		clipped: find.items.length > 300,
 		items: find.items.slice(0, 300),
-		...(find.commits && { commits: find.commits }),
+		code: {
+			commits: feed(find.code.commits, previous?.code?.commits.at ?? (previous?.commits ? previous.at : undefined)),
+			pushes: feed(find.code.pushes, previous?.code?.pushes.at),
+		},
+		...(commits && { commits }),
+		...(pushes && { pushes }),
 		...(find.releases && { releases: find.releases }),
 		days,
 	};
@@ -356,6 +370,7 @@ export class Store {
 				return (
 					row.items.length !== before?.items.length ||
 					row.commits?.rows.length !== before?.commits?.rows.length ||
+					row.pushes?.rows.length !== before?.pushes?.rows.length ||
 					row.releases?.length !== before?.releases?.length
 				);
 			})
@@ -373,7 +388,11 @@ export class Store {
 			if (manual) throw invalid("args", "Gitea is rate limiting requests. Try again after the listed time.");
 			return false;
 		}
-		const all = manual || due(before.settings, before.last, now);
+		// A pre-push cache needs one full collection at the next allowed tick,
+		// even if 0.2.0 already refreshed this hour. Record the attempt (not
+		// success per feed) so denied or unsupported feeds keep normal pacing.
+		const backfill = before.activityVersion !== ACTIVITY_VERSION && due(before.settings, 0, now);
+		const all = manual || backfill || due(before.settings, before.last, now);
 		const run = all
 			? before.settings.repos
 			: due(before.settings, 0, now)
@@ -444,6 +463,7 @@ export class Store {
 			this.#commit(
 				{
 					...this.#disk,
+					...(all && { activityVersion: ACTIVITY_VERSION }),
 					last: all ? now : before.last,
 					failed: [...failed.values()],
 					rows: [...old.values()].filter((row) => row.at >= now - 30 * DAY),

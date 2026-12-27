@@ -1,8 +1,8 @@
 # Gitea Tracker
 
-Choose **+ → Gitea Tracker** in a session to see recent issues, pull requests, commits and releases from tracked repositories on a self-hosted Gitea instance. Pi owners can inspect changes, track repositories and review repository writes.
+Choose **+ → Gitea Tracker** in a session to see recent issues, pull requests, commits, branch pushes and releases from tracked repositories on a self-hosted Gitea instance. Pi owners can inspect changes, track repositories and review repository writes.
 
-[![Tracked repositories with issue and pull request status, daily charts, commits, releases and repository actions.](https://rcarmo.github.io/pi-roam-plugins/assets/screenshots/gitea-pane.png)](https://rcarmo.github.io/pi-roam-plugins/assets/screenshots/gitea-pane.png)
+[![Tracked repositories with issue and pull request status, daily charts, commits, branch pushes, releases and repository actions.](https://rcarmo.github.io/pi-roam-plugins/assets/screenshots/gitea-pane.png)](https://rcarmo.github.io/pi-roam-plugins/assets/screenshots/gitea-pane.png)
 
 ## Connect and choose repositories
 
@@ -17,7 +17,9 @@ Pi owners share the connection, selection and refresh schedule. Confirming a rec
 
 The pane groups issues and pull requests updated in the past 24 hours by repository. Rows show state and comment count where Gitea supplies them. The 30-day charts show daily star samples and counts of issues and pull requests created on each UTC day when collection is complete. Missing samples and incomplete days appear as gaps.
 
-Where supported, the pane shows up to five commits from the default branch by commit time and up to five published releases by publication time. It checks the first page of each feed and shows entries from the past 24 hours. Commit timestamps describe commits, not pushes. Unavailable feeds have no section.
+**Commits on** shows up to five entries from the first page of the default branch, using commit time. **Branch pushes** shows up to five recorded branch push events from Gitea's repository activity feed, using the event time. An older commit can appear in a new push. The feed can omit events because of Gitea's visibility settings. The tracker checks up to three pages of 20 events and marks an incomplete scan. It excludes tags, mirrors and the separate branch-creation entries. **Published releases** uses publication time and reads up to five entries from the first page. All three lists use the same rolling 24-hour window.
+
+The commit and push sections stay visible when a tracked repository has no recent entries. They distinguish an empty sample, a failed or unavailable read, and a retained sample marked stale. On upgrade from 0.2.0, the tracker refreshes all watched repositories once at the next allowed scheduled check, even if it already checked during that hour. A paused or out-of-hours schedule still waits; **Refresh now** can run the check manually.
 
 Use **Refresh now** to check tracked repositories immediately or set **Refresh hourly**, **From** and **Until** in preferences. The schedule uses the Pi server’s time zone. The end hour is excluded; equal hours run all day. When a refresh fails, the pane marks any retained results as stale. If the server rate-limits the tracker, wait until the indicated time before refreshing again.
 
@@ -49,7 +51,7 @@ Agents can request that the pane open or close in their session. The tools do no
 
 ## API compatibility
 
-The tracker uses Gitea REST API v1 for account and repository reads, issue and pull request activity, commits, releases, selected item details and text diffs. The same API handles repository creation, forking and metadata edits. The routes and schemas were checked against the tagged OpenAPI specs for [Gitea 1.22.0](https://raw.githubusercontent.com/go-gitea/gitea/v1.22.0/templates/swagger/v1_json.tmpl) and [1.25.0](https://raw.githubusercontent.com/go-gitea/gitea/v1.25.0/templates/swagger/v1_json.tmpl). An unauthenticated version request verified HTTPS against Gitea 1.26.1 on a LAN instance. Authenticated reads and writes are covered by fixtures; no minimum server release has been verified end to end.
+The tracker uses Gitea REST API v1 for account and repository reads, issue and pull request activity, commits, repository activity events, releases, selected item details and text diffs. The same API handles repository creation, forking and metadata edits. The routes and schemas were checked against the tagged OpenAPI specs for [Gitea 1.22.0](https://raw.githubusercontent.com/go-gitea/gitea/v1.22.0/templates/swagger/v1_json.tmpl) [1.25.0](https://raw.githubusercontent.com/go-gitea/gitea/v1.25.0/templates/swagger/v1_json.tmpl) and [1.26.1](https://raw.githubusercontent.com/go-gitea/gitea/v1.26.1/templates/swagger/v1_json.tmpl). An unauthenticated version request verified HTTPS against Gitea 1.26.1 on a LAN instance. Authenticated reads and writes are covered by fixtures; no minimum server release has been verified end to end.
 
 Neither `tea` nor `gh` is required. [`tea` v0.16.0](https://gitea.com/gitea/tea/releases/tag/v0.16.0) can [list repositories](https://gitea.com/gitea/tea/raw/tag/v0.16.0/cmd/repos/list.go) in machine-readable form, but its [fork command](https://gitea.com/gitea/tea/raw/tag/v0.16.0/cmd/repos/fork.go) does not take a destination name. Its create, fork and edit commands fetch topics after the write and print human-readable repository details. REST lets the tracker validate the write response directly and use the credential from Pi Secrets without a second login store.
 

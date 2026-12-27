@@ -114,6 +114,7 @@ test("collects both item kinds, bounds results to the recent window, and checks 
 		() => result([issue(1, 2), issue(4, 31)], 200, 3),
 		() => result([issue(2, 1, true)], 200, 3),
 		() => result(repo()),
+		() => result([], 200, 0),
 	);
 	const summary = await api.collect("team/project", now);
 	assert.deepEqual(summary, {
@@ -132,15 +133,18 @@ test("collects both item kinds, bounds results to the recent window, and checks 
 		})),
 		stars: 7,
 		partial: false,
+		code: { commits: { status: "no-branch" }, pushes: { status: "ready", at: now } },
+		pushes: { rows: [], limited: false },
 	});
 	assert.equal(requests[1].url.searchParams.get("state"), "all");
 	assert.equal(requests[1].url.searchParams.get("since"), "2026-11-27T00:00:00.000Z");
 	assert.equal(requests[3].url.pathname, "/api/v1/repos/Team/Project");
 	checkTransport(requests[3].init, false);
+	checkTransport(requests[4].init, true);
 });
 
 test("marks capped or repeated pagination partial and does not limit discovery silently", async () => {
-	const privateRepo = () => result(repo(undefined, { private: true, stars_count: undefined }));
+	const privateRepo = () => result(repo(undefined, { private: true, has_code: false, stars_count: undefined }));
 	const next = (url: URL) => result([issue(Number(url.searchParams.get("page")), 1)]);
 	const capped = fixture(privateRepo, ...Array.from({ length: 20 }, () => next));
 	const summary = await capped.api.collect("Team/Project", now);
@@ -168,7 +172,7 @@ test("missing or disabled issue units make collection incomplete", async () => {
 		{ has_pull_requests: undefined },
 	]) {
 		const f = fixture(
-			() => result(repo("Team/Project", flags)),
+			() => result(repo("Team/Project", { ...flags, has_code: false })),
 			() => result([], 200, 0),
 			() => result(repo()),
 		);
@@ -179,7 +183,7 @@ test("missing or disabled issue units make collection incomplete", async () => {
 test("fails closed for missing visibility flags, private or internal repos, and unavailable anonymous access", async () => {
 	for (const flags of [{ private: true }, { internal: true }, { internal: undefined }]) {
 		const { api, requests } = fixture(
-			() => result(repo(undefined, flags)),
+			() => result(repo(undefined, { ...flags, has_code: false })),
 			() => result([]),
 		);
 		assert.equal((await api.collect("Team/Project", now)).repo.public, false);
@@ -199,7 +203,7 @@ test("fails closed for missing visibility flags, private or internal repos, and 
 	);
 	await assert.rejects(broken.api.collect("Team/Project", now), error("missing"));
 	const disabled = fixture(() =>
-		result(repo(undefined, { private: true, has_issues: false, has_pull_requests: false })),
+		result(repo(undefined, { private: true, has_code: false, has_issues: false, has_pull_requests: false })),
 	);
 	assert.equal((await disabled.api.collect("Team/Project", now)).partial, true);
 	assert.equal(disabled.requests.length, 1);
@@ -556,6 +560,7 @@ test("projects issue and PR row state plus bounded default-branch commits and pu
 				{ id: 2, tag_name: "draft", published_at: recentStamp, draft: true },
 				{ id: 3, tag_name: "v0.9", published_at: "2026-12-24T11:00:00Z", draft: false },
 			]),
+		() => result([], 200, 0),
 	);
 	const found = await api.collect("Team/Project", now);
 	assert.deepEqual(
@@ -598,6 +603,7 @@ test("keeps issue history when optional activity is refused and honours the auth
 	assert.equal(found.commits, undefined);
 	assert.equal(found.releases, undefined);
 	assert.ok(api.rateUntil > Date.now());
+	assert.deepEqual(found.code, { commits: { status: "failed" }, pushes: { status: "failed" } });
 	assert.equal(requests.length, 3);
 });
 
@@ -716,4 +722,115 @@ test("shows a root commit diff without the Git show identity or message preamble
 		asDiff(`commit ${sha}\nAuthor: Fixture <hidden@example.test>\n\n    Root commit\n\n${patch}`),
 	);
 	assert.equal(await api.diff({ binding: "fixture", repo: "Team/Project", commit: sha }), patch);
+});
+
+const pushPayload = JSON.stringify({
+	Len: 4,
+	Commits: [{ Sha1: sha, AuthorEmail: "redacted@example.test", Message: "not a push title" }],
+	HeadCommit: { Sha1: sha },
+	CompareURL: "https://outside.test/dont-follow",
+});
+function event(id: number, minutes: number, rest: object = {}) {
+	return {
+		id,
+		created: new Date(now - minutes * 60_000).toISOString(),
+		op_type: "commit_repo",
+		ref_name: "refs/heads/main",
+		repo: { full_name: "Team/Project" },
+		repo_id: 11,
+		act_user: { login: "robot", email: "unprojected@example.test" },
+		content: pushPayload,
+		...rest,
+	};
+}
+const codeRepo = (flags: object = {}) =>
+	result(repo(undefined, { id: 11, private: true, has_issues: false, has_pull_requests: false, ...flags }));
+
+test("pages actual branch pushes by activity time without counting tags, mirrors, or Gitea's branch-creation twin", async () => {
+	const { api, requests } = fixture(
+		() => codeRepo({ default_branch: "main" }),
+		() => result([{ sha, commit: { committer: { date: "2026-12-24T11:00:00Z" }, message: "Old commit" } }]),
+		() =>
+			result([event(7, 1, { op_type: "push_tag", ref_name: "refs/tags/v1" }), event(6, 3, { content: "" })], 200, 9),
+		() =>
+			result(
+				[event(5, 4, { op_type: "mirror_sync_push" }), event(4, 5, { ref_name: "refs/heads/topic/retry" })],
+				200,
+				9,
+			),
+		() => result([event(3, 10), event(2, 1_441)], 200, 9),
+	);
+	const found = await api.collect("Team/Project", now);
+	assert.deepEqual(found.code, { commits: { status: "ready", at: now }, pushes: { status: "ready", at: now } });
+	assert.deepEqual(found.commits, { branch: "main", rows: [] });
+	assert.deepEqual(found.pushes, {
+		rows: [
+			{ id: 4, branch: "topic/retry", author: "robot", count: 4, at: now - 5 * 60_000 },
+			{ id: 3, branch: "main", author: "robot", count: 4, at: now - 10 * 60_000 },
+		],
+		limited: false,
+	});
+	assert.doesNotMatch(JSON.stringify(found), /AuthorEmail|@example|outside|Old commit|not a push title/);
+	assert.deepEqual(
+		requests.slice(2).map(({ url }) => url.pathname + url.search),
+		[1, 2, 3].map((page) => `/api/v1/repos/Team/Project/activities/feeds?page=${page}&limit=20`),
+	);
+	for (const { init } of requests) checkTransport(init, true);
+});
+
+test("separates incomplete sampling from empty activity and refuses cross-repository or credential-bearing rows", async () => {
+	const capped = fixture(
+		() => codeRepo(),
+		...[1, 2, 3].map((id) => () => result([event(id, id, { op_type: "create_issue" })])),
+	);
+	assert.deepEqual((await capped.api.collect("Team/Project", now)).pushes, { rows: [], limited: true });
+	assert.equal(capped.requests.length, 4);
+	const repeated = fixture(
+		() => codeRepo(),
+		() => result([event(1, 1)]),
+		() => result([event(1, 1)]),
+	);
+	assert.equal((await repeated.api.collect("Team/Project", now)).pushes?.limited, true);
+	const full = fixture(
+		() => codeRepo(),
+		() =>
+			result(
+				Array.from({ length: 10 }, (_, n) => event(n + 1, n)),
+				200,
+				53,
+			),
+	);
+	const limited = await full.api.collect("Team/Project", now);
+	assert.equal(limited.pushes?.rows.length, 5);
+	assert.equal(limited.pushes?.limited, true);
+	assert.equal(full.requests.length, 2);
+	for (const fields of [
+		{ repo: { full_name: "Other/Project" } },
+		{ repo_id: 19 },
+		{ ref_name: `refs/heads/${token}` },
+		{ content: "invalid JSON" },
+	]) {
+		const malformed = fixture(
+			() => codeRepo(),
+			() => result([event(1, 1, fields)], 200, 1),
+		);
+		const found = await malformed.api.collect("Team/Project", now);
+		assert.equal(found.pushes, undefined);
+		assert.equal(found.code.pushes.status, "failed");
+		assert.doesNotMatch(JSON.stringify(found), /fixture_secret_token|Other\/Project/);
+	}
+	const noCode = fixture(() => codeRepo({ has_code: false }));
+	assert.deepEqual((await noCode.api.collect("Team/Project", now)).code, {
+		commits: { status: "no-code" },
+		pushes: { status: "no-code" },
+	});
+	assert.equal(noCode.requests.length, 1);
+	const denied = fixture(
+		() => codeRepo({ default_branch: "main" }),
+		() => result({ message: token }, 403),
+		() => result({ message: token }, 404),
+	);
+	const found = await denied.api.collect("Team/Project", now);
+	assert.deepEqual(found.code, { commits: { status: "unavailable" }, pushes: { status: "unavailable" } });
+	assert.doesNotMatch(JSON.stringify(found), /fixture_secret_token/);
 });

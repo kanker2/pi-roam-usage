@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
@@ -14,6 +14,7 @@ const seen = (now: number): Collected => ({
 	repo: { name: "team/demo", public: true, description: "Fixture", website: "" },
 	stars: 4,
 	partial: false,
+	code: { commits: { status: "no-branch" }, pushes: { status: "unavailable" } },
 	items: [{ number: 7, pr: false, title: "Issue", updated: now - 100, created: now - 100 }],
 });
 function fixture() {
@@ -311,7 +312,9 @@ it("ages scoped source activity without changing issue history or serving a stal
 		f.remote.collect = async () => ({
 			...seen(f.now),
 			items: [],
+			code: { commits: { status: "ready", at: f.now }, pushes: { status: "ready", at: f.now } },
 			commits: { branch: "main", rows: [{ sha, title: "Change", at: f.now - 200 }] },
+			pushes: { rows: [{ id: 8, count: 2, branch: "fix/scroll", at: f.now - 50 }], limited: false },
 			releases: [{ id: 1, tag: "v1", title: "Release", at: f.now - 100 }],
 		});
 		await store.connect(origin, "token", f.vault, "");
@@ -319,13 +322,14 @@ it("ages scoped source activity without changing issue history or serving a stal
 		const { binding } = store.state;
 		store.configure(config, binding, store.state.settingsRevision);
 		assert.equal(await store.refresh(true, f.vault, undefined, f.now), true);
-		assert.equal(store.state.rows[0]?.active, f.now - 100);
+		assert.equal(store.state.rows[0]?.active, f.now - 50);
 		assert.equal(store.state.rows[0]?.days.at(-1)?.issues, 0);
 		assert.equal(await store.diff({ binding, repo: "TEAM/demo", commit: sha }, f.vault), "diff --git a/a b/a\n");
 		await assert.rejects(store.diff({ binding, repo: "team/demo", commit: "2".repeat(40) }, f.vault), /current item/);
 		store.housekeep(f.now + DAY);
 		assert.deepEqual(store.state.rows[0]?.commits?.rows, []);
 		assert.deepEqual(store.state.rows[0]?.releases, []);
+		assert.deepEqual(store.state.rows[0]?.pushes?.rows, []);
 		assert.equal(store.state.rows[0]?.days.length, 30);
 		await assert.rejects(store.diff({ binding, repo: "team/demo", commit: sha }, f.vault), /current item/);
 	} finally {
@@ -363,4 +367,82 @@ it("rechecks the tracked selection after late details, including untrack and con
 		result.resolve({ description: "Not returned or cached" });
 		f.clean();
 	}
+});
+
+it("runs a pre-push cache backfill once in an allowed window, even if a feed is missing", async () => {
+	const f = fixture();
+	try {
+		const before = f.make();
+		const at = new Date(f.now).setMinutes(10, 0, 0);
+		await before.connect(origin, "synthetic-token", f.vault, "");
+		await before.discover(f.vault);
+		const { binding } = before.state;
+		before.configure({ ...config, enabled: false }, binding, before.state.settingsRevision);
+		assert.equal(await before.refresh(true, f.vault, undefined, at), true);
+		before.close();
+		// Simulate a 0.2.0 tracker file using only this test's throwaway cache.
+		const old = JSON.parse(readFileSync(before.file, "utf8"));
+		delete old.activityVersion;
+		delete old.rows[0].code;
+		writeFileSync(before.file, JSON.stringify(old));
+		let count = 0;
+		f.remote.collect = async (_repo, sample) => {
+			count++;
+			return { ...seen(sample), code: { commits: { status: "failed" }, pushes: { status: "unavailable" } } };
+		};
+		const upgraded = f.make();
+		assert.equal(await upgraded.refresh(false, f.vault, undefined, at + 60_000), false);
+		assert.equal(count, 0);
+		assert.equal(Boolean(upgraded.state.rows[0]?.code), false);
+		const h = new Date(at).getHours();
+		upgraded.configure(
+			{ ...config, start: (h + 1) % 24, end: (h + 2) % 24 },
+			binding,
+			upgraded.state.settingsRevision,
+		);
+		assert.equal(await upgraded.refresh(false, f.vault, undefined, at + 60_000), false);
+		assert.equal(count, 0);
+		upgraded.configure(config, binding, upgraded.state.settingsRevision);
+		assert.equal(await upgraded.refresh(false, f.vault, undefined, at + 60_000), true);
+		assert.equal(upgraded.state.rows[0]?.code?.pushes.status, "unavailable");
+		assert.equal(count, 1);
+		assert.equal(await upgraded.refresh(false, f.vault, undefined, at + 120_000), false);
+		upgraded.close();
+		const restarted = f.make();
+		assert.equal(await restarted.refresh(false, f.vault, undefined, at + 180_000), false);
+		assert.equal(count, 1);
+		assert.equal(await restarted.refresh(false, f.vault, undefined, at + 3_600_000), true);
+		assert.equal(count, 2);
+	} finally {
+		f.clean();
+	}
+});
+
+it("keeps selected feed history on retryable failures and drops it when the feed refuses access", () => {
+	const now = Date.now();
+	const item = seen(now);
+	const code = { commits: { status: "ready", at: now }, pushes: { status: "ready", at: now } } as const;
+	const good = rowFor(now, {
+		...item,
+		code,
+		commits: { branch: "main", rows: [{ sha: "1".repeat(40), title: "Old sample", at: now }] },
+		pushes: { rows: [{ id: 2, branch: "main", at: now, count: 1 }], limited: false },
+	});
+	const stale = rowFor(
+		now + 60_000,
+		{ ...item, code: { commits: { status: "failed" }, pushes: { status: "failed" } } },
+		good,
+	);
+	assert.deepEqual(stale.code, { commits: { status: "failed", at: now }, pushes: { status: "failed", at: now } });
+	assert.deepEqual(stale.commits, good.commits);
+	assert.deepEqual(stale.pushes, good.pushes);
+	const denied = rowFor(
+		now + 120_000,
+		{ ...item, code: { commits: { status: "unavailable" }, pushes: { status: "unavailable" } } },
+		stale,
+	);
+	assert.equal(denied.commits, undefined);
+	assert.equal(denied.pushes, undefined);
+	assert.deepEqual(denied.items, good.items);
+	assert.equal(denied.days.at(-1)?.issues, good.days.at(-1)?.issues);
 });
