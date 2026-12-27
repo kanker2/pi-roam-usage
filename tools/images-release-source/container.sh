@@ -47,7 +47,14 @@ run_inside() {
     local uid=$1 gid=$2; shift 2
     export DEBIAN_FRONTEND=noninteractive PIP_CONFIG_FILE=/dev/null
     (cd /bootstrap && sha256sum --strict -c SHA256SUMS)
-    apt-get -y --no-download --no-install-recommends install /bootstrap/debs/*.deb
+    cp /bootstrap/SHA256SUMS /receipts/toolchain-downloads.sha256
+    chown "${uid}:${gid}" /receipts/toolchain-downloads.sha256
+    # Let APT stage the verified local archives (it cannot do so with
+    # --no-download). No indexes, sources, or network are available here.
+    mkdir /tmp/images-offline-apt-lists
+    apt-get -o Dir::Etc::sourcelist=/dev/null -o Dir::Etc::sourceparts=- \
+        -o Dir::State::lists=/tmp/images-offline-apt-lists -y --no-install-recommends \
+        install /bootstrap/debs/*.deb
     # Verify both the preparer's download and the offline files against the wheel lock.
     awk '/^[a-z]/ { n=split($3, path, "/"); print substr($4, 15) "  " path[n] }' "$here/wheels.txt" \
         | (cd /bootstrap/wheels && sha256sum --strict -c -)
@@ -64,8 +71,7 @@ run_inside() {
         node --version
         dpkg-query -W -f='${binary:Package}=${Version}\n' | LC_ALL=C sort
     } > /receipts/toolchain.txt
-    cp /bootstrap/SHA256SUMS /receipts/toolchain-downloads.sha256
-    chown "${uid}:${gid}" /receipts/{toolchain.txt,toolchain-downloads.sha256}
+    chown "${uid}:${gid}" /receipts/toolchain.txt
     mkdir /tmp/images-home /tmp/images-emcache
     chown "${uid}:${gid}" /tmp/{images-home,images-emcache}
     # Preserve the SDK's pre-seeded cache if present. Any further compilation stays local.
