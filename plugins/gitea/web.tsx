@@ -1,3 +1,4 @@
+import { DifferenceIcon } from "@earendil-works/elanor-icons-react";
 import { Button, Field, IconButton, Input, TextArea } from "@earendil-works/elanor-react";
 import { type Context, defineFacet, type SessionId, Translations } from "@earendil-works/pi-roam/v1";
 import {
@@ -493,7 +494,8 @@ const Repository = memo(function Repository({
 											: null;
 									const label = (
 										<>
-											<code className={styles.revision}>{short}</code> {title || t("unnamedCommit")}
+											<code className={styles.revision}>{short}</code>{" "}
+											<span>{title || t("unnamedCommit")}</span>
 										</>
 									);
 									return (
@@ -501,27 +503,33 @@ const Repository = memo(function Repository({
 											<div className={styles.activityRow}>
 												<div className={styles.rowText}>
 													{link ? (
-														<a className={styles.itemTitle} href={link} rel="noreferrer" target="_blank">
+														<a
+															className={`${styles.itemTitle} ${styles.commitTitle}`}
+															href={link}
+															rel="noreferrer"
+															target="_blank"
+														>
 															{label}
 														</a>
 													) : (
-														<span className={styles.itemTitle}>{label}</span>
+														<span className={`${styles.itemTitle} ${styles.commitTitle}`}>{label}</span>
 													)}
 													{author && <small className={styles.itemMeta}>{author}</small>}
 												</div>
 												<div className={styles.rowControls}>
 													{link && canRead && (
-														<Button
+														<IconButton
 															density="compact"
 															hierarchy="tertiary"
 															aria-label={t("commitDiff", short)}
+															title={t(open ? "hideDiff" : "viewDiff")}
 															aria-expanded={open}
 															aria-controls={open ? inspector : undefined}
 															disabled={!open && rateLimited}
 															onClick={() => onDetail(key)}
 														>
-															{t(open ? "hideDiff" : "viewDiff")}
-														</Button>
+															<DifferenceIcon size={24} />
+														</IconButton>
 													)}
 												</div>
 												<time

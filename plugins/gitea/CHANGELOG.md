@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.2.3] - 2026-12-27
+
+- Keep wrapped commit messages aligned beside their hashes and use an icon for the commit diff action.
+
 ## [0.2.2] - 2026-12-27
 
 - Highlight source syntax in read-only diffs by old and new file, with explicit change signs and plain text for unsupported languages.
