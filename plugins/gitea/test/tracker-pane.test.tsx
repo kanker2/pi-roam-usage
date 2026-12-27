@@ -178,7 +178,15 @@ async function mount(
 				],
 			},
 			pushes: {
-				rows: [{ id: 8, branch: "feature/retry", author: "alex", at: now - 120_000, count: 4 }],
+				rows: [
+					{ id: 8, branch: "feature/retry", author: "alex", at: now - 120_000, count: 4 },
+					...(options.shot
+						? [
+								{ id: 10, branch: "main", author: "sam", at: now - 240_000, count: 2 },
+								{ id: 11, branch: "feature/retry", author: "jo", at: now - 600_000, count: 1 },
+							]
+						: []),
+				],
 				limited: false,
 			},
 			releases: [{ id: 9, tag: "v0.4.0", title: "Refresh improvements", at: now - 3600_000 }],
@@ -819,6 +827,7 @@ it("aligns activity at 720px and on a phone in both schemes", async (test) => {
 	const repoHeading = row.getByRole("heading", { level: 2 });
 	const commits = within(privateRepo).getByRole("heading", { level: 3, name: "Commits on main" });
 	const pushes = within(privateRepo).getByRole("heading", { level: 3, name: "Branch pushes" });
+	const branch = within(privateRepo).getByText("feature/retry");
 	const privateTitle = within(privateRepo).getByRole("link", {
 		name: "Keep refresh state on resize",
 		description: "PR #7 Draft · 0 comments · New",
@@ -858,6 +867,7 @@ it("aligns activity at 720px and on a phone in both schemes", async (test) => {
 			assert.ok(charts.every((top) => Math.abs(top - charts[0]!) <= 1));
 			noOverflow(repository);
 			noOverflow(privateRepo);
+			noOverflow(branch);
 			await saveSnapshot("pane", viewport.width, scheme);
 		}
 	}
@@ -905,7 +915,21 @@ it("shows branch push time separately from commit time and keeps quiet tracked r
 	const pushes = privateContent.getByRole("region", { name: "Branch pushes" });
 	const commits = privateContent.getByRole("region", { name: "Commits on main" });
 	within(pushes).getByText("feature/retry");
-	within(pushes).getByText("alex · 4 commits reported");
+	const table = within(pushes).getByRole<HTMLTableElement>("table", { name: "Branch pushes" });
+	assert.deepEqual(
+		within(table)
+			.getAllByRole("columnheader")
+			.map((cell) => [cell.textContent, cell.getAttribute("scope")]),
+		[
+			["Branch", "col"],
+			["Pushed by", "col"],
+			["Commits", "col"],
+			["Age", "col"],
+		],
+	);
+	assert.match(within(table).getByRole("columnheader", { name: "Commits" }).title, /same commits/);
+	within(table).getByRole("cell", { name: "alex" });
+	within(table).getByRole("cell", { name: "4" });
 	const pushTime = pushes.querySelector("time");
 	const commitTime = commits.querySelector("time");
 	assert.match(pushTime?.title ?? "", /^Pushed /);
@@ -913,26 +937,84 @@ it("shows branch push time separately from commit time and keeps quiet tracked r
 	assert.notEqual(pushTime?.dateTime, commitTime?.dateTime);
 	assert.ok(!within(pushes).queryByRole("button", { name: /Send/ }));
 	assert.equal(sends.length, 0);
-	const longBranch = `feature/${"refresh-tracker-cached-repository-data-without-blocking-the-pane-".repeat(2)}tests`;
+	const branch = `feature/${"refresh-tracker-cached-repository-data-without-blocking-the-pane-".repeat(2)}tests`;
+	const author = "long-account-name-".repeat(5);
+	const at = (age: number) => snapshot.last - age * 60_000;
+	const time = (age: number) => new Date(at(age)).toISOString();
+	const count = 12_345_678;
 	replace({
 		...snapshot,
 		rows: snapshot.rows.map((row) =>
-			row.name === "team/private" && row.pushes
+			row.name === "team/private"
 				? {
 						...row,
-						pushes: { ...row.pushes, rows: row.pushes.rows.map((push) => ({ ...push, branch: longBranch })) },
+						pushes: {
+							limited: false,
+							rows: [
+								{ id: 12, branch, at: at(63), count: 0 },
+								{ id: 14, branch: "main", author: "sam", at: at(4), count: 2 },
+								{ id: 15, branch, author, at: at(3), count },
+								{ id: 16, branch: branch.toUpperCase(), author: "jo", at: at(6), count: 5 },
+							],
+						},
 					}
 				: row,
 		),
 	});
-	const branch = await within(pushes).findByText(longBranch);
-	for (const viewport of [{ ...DESKTOP, width: 720 }, PHONE]) {
+	const branchText = await within(table).findByText(branch);
+	const authorText = within(table).getByText(author);
+	assert.equal(branchText.title, branch);
+	assert.equal(authorText.title, author);
+	const groups = Array.from(table.tBodies);
+	assert.equal(groups.length, 3);
+	assert.deepEqual(
+		groups.map((body) => within(body).getByRole("rowheader").textContent),
+		[branch, "main", branch.toUpperCase()],
+	);
+	const branchHeader = within(groups[0]!).getByRole<HTMLTableCellElement>("rowheader", { name: branch });
+	assert.equal(branchHeader.scope, "rowgroup");
+	assert.equal(branchHeader.rowSpan, 2);
+	assert.deepEqual(
+		Array.from(groups[0]!.rows, (row) => [
+			...within(row)
+				.getAllByRole("cell")
+				.map((cell) => cell.textContent),
+			row.querySelector("time")?.dateTime,
+		]),
+		[
+			[author, String(count), "3m", time(3)],
+			["—", "0", "1h", time(63)],
+		],
+	);
+	assert.match(within(table).getByText("—").title, /did not report who pushed/);
+	for (const viewport of [{ ...DESKTOP, width: 720 }, PHONE, { ...PHONE, width: 280 }]) {
+		let lightColour = "";
 		for (const scheme of ["light", "dark"] as const) {
 			await behavior.setViewport(viewport, scheme);
 			assert.equal(window.matchMedia(`(prefers-color-scheme: ${scheme})`).matches, true);
+			const time = table.querySelector("time")!;
+			if (scheme === "light") lightColour = getComputedStyle(time).color;
+			else assert.notEqual(getComputedStyle(time).color, lightColour);
+			assert.ok(table.isConnected); // The same table survives the scheme change.
 			assert.ok(privateRepo.scrollWidth <= privateRepo.clientWidth + 1);
-			assert.ok(branch.getClientRects().length > 1);
-			assert.ok(branch.getBoundingClientRect().right <= pushTime!.getBoundingClientRect().left);
+			assert.ok(table.getBoundingClientRect().right <= pushes.getBoundingClientRect().right + 1);
+			for (const text of [branchText, authorText]) {
+				assert.ok(text.clientWidth > 0);
+				assert.ok(text.scrollWidth > text.clientWidth);
+				assert.equal(getComputedStyle(text).textOverflow, "ellipsis");
+				assert.equal(getComputedStyle(text).whiteSpace, "nowrap");
+			}
+			const firstRowHeight = groups[0]!.rows[0]!.getBoundingClientRect().height;
+			assert.ok(firstRowHeight < 2 * Number.parseFloat(getComputedStyle(table).lineHeight));
+			for (const row of Array.from(table.rows).slice(1)) {
+				assert.ok(Math.abs(row.getBoundingClientRect().height - firstRowHeight) <= 1);
+				for (const cell of Array.from(row.cells).slice(-2)) {
+					const text = document.createRange();
+					text.selectNodeContents(cell);
+					assert.ok(text.getBoundingClientRect().right <= cell.getBoundingClientRect().right + 1);
+					assert.equal(getComputedStyle(cell).textAlign, "end");
+				}
+			}
 		}
 	}
 	const [published, tracked] = snapshot.rows;

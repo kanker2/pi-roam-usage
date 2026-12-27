@@ -43,6 +43,7 @@ import {
 	GiteaPaneClose,
 	type Item,
 	LIMIT,
+	type Pushes,
 	type Repo,
 	recent,
 	type Settings,
@@ -572,26 +573,7 @@ const Repository = memo(function Repository({
 						limited={row.pushes?.limited}
 					/>
 					{row.pushes && row.pushes.rows.length > 0 && (
-						<ul>
-							{row.pushes.rows.map(({ id, branch, at, author, count }) => (
-								<li key={id} className={styles.activityRow}>
-									<div className={styles.rowText}>
-										<code className={styles.itemTitle}>{branch}</code>
-										<small className={styles.itemMeta}>
-											{author && `${author} · `}
-											{t("pushCommitCount", count)}
-										</small>
-									</div>
-									<time
-										className={styles.rowAge}
-										title={t("pushedAt", stamp(at))}
-										dateTime={new Date(at).toISOString()}
-									>
-										{age(at)}
-									</time>
-								</li>
-							))}
-						</ul>
+						<PushTable rows={row.pushes.rows} heading={`${id}-pushes`} age={age} />
 					)}
 				</section>
 			</div>
@@ -629,6 +611,62 @@ const Repository = memo(function Repository({
 		</section>
 	);
 });
+function PushTable({ rows, heading, age }: { rows: Pushes["rows"]; heading: string; age: (at: number) => string }) {
+	const { t } = useMessages(messages);
+	const groups = new Map<string, Pushes["rows"]>();
+	// Sort before grouping so insertion order also puts the newest branch group first.
+	for (const push of rows.toSorted((a, b) => b.at - a.at)) {
+		const group = groups.get(push.branch);
+		if (group) group.push(push);
+		else groups.set(push.branch, [push]);
+	}
+	return (
+		<div className={styles.pushTableScroll}>
+			<table className={styles.pushTable} aria-labelledby={heading}>
+				<thead>
+					<tr>
+						<th scope="col" className={styles.pushBranch}>
+							{t("pushBranch")}
+						</th>
+						<th scope="col">{t("pushActor")}</th>
+						<th scope="col" className={styles.pushNumber} title={t("pushCountsNote")}>
+							{t("pushCommits")}
+						</th>
+						<th scope="col" className={styles.pushNumber}>
+							{t("pushAge")}
+						</th>
+					</tr>
+				</thead>
+				{Array.from(groups, ([branch, events]) => (
+					<tbody key={branch}>
+						{events.map(({ id, at, author, count }, index) => (
+							<tr key={id}>
+								{index === 0 && (
+									<th scope="rowgroup" rowSpan={events.length}>
+										<code className={styles.pushText} title={branch}>
+											{branch}
+										</code>
+									</th>
+								)}
+								<td>
+									<span className={styles.pushText} title={author || t("pushActorUnknown")}>
+										{author || "—"}
+									</span>
+								</td>
+								<td className={styles.pushNumber}>{count}</td>
+								<td className={styles.pushNumber}>
+									<time title={t("pushedAt", stamp(at))} dateTime={new Date(at).toISOString()}>
+										{age(at)}
+									</time>
+								</td>
+							</tr>
+						))}
+					</tbody>
+				))}
+			</table>
+		</div>
+	);
+}
 function FeedNote({
 	kind,
 	state,
