@@ -28,4 +28,4 @@ A person can share resource cards from the standalone dashboard or session pane 
 
 ## Native container access
 
-The [container Machine provider](container-machines.md) is under a release hold. Portainer endpoint Use, `container.exec` and raw proxy requests cannot enroll a Machine or grant native Work. Enrollment requires a person with Edit on the source and Make in the destination to review a dedicated target. There is no Code Mode enrollment, transport, or override tool. Do not retry an unsupported upgrade with a different route, an insecure connection or a console.
+[Container Machines](container-machines.md) require a dedicated verified Portainer-to-Docker connection pinned to HTTP/1.1. Portainer endpoint Use, `container.exec` and raw proxy requests do not enrol a Machine or grant native Work. A person with Edit on the source and Make in the destination must select and review the exact target in Settings. There is no Code Mode enrolment, transport, or override tool. Do not retry an unsupported upgrade with a different route, an insecure connection or a console.

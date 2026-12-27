@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { createServer } from "node:https";
 import { connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
@@ -15,10 +15,13 @@ import {
 	BACKGROUND_CONTEXT as ctx,
 	type PiRoamPrincipal,
 	type SessionId,
+	until,
+	type Watchable,
 	Workspace,
 	withAbortSignal,
 } from "@earendil-works/pi-roam/v1";
-import { Things } from "@earendil-works/pi-roam/v1/server";
+import { Files } from "@earendil-works/pi-roam/v1/files";
+import { callerKey, SessionAccess, Things } from "@earendil-works/pi-roam/v1/server";
 import {
 	MachineConnections,
 	MachineHosts,
@@ -27,6 +30,7 @@ import {
 	placedLocation,
 	reachMachine,
 } from "@earendil-works/pi-roam/v1/server/environments";
+import { AgentKind } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	builtInPlugin,
 	owner,
@@ -47,6 +51,7 @@ import {
 	PORTAINER_MACHINE_RELEASED,
 } from "../machine-contract.ts";
 import { daemonArgs, inspectContainer, inspectEndpoint, PI_ENV, WORKLOAD_LABEL } from "../machine-policy.ts";
+import { watchStanding } from "../machine-standing.server.ts";
 import { MachineTargets } from "../machine-targets.ts";
 import { DockerStdout, dockerChannel } from "../machine-wire.server.ts";
 
@@ -56,6 +61,8 @@ const IMAGE = `sha256:${"c".repeat(64)}`;
 const KEY = "ptr_only_for_this_loopback_fixture_98441273";
 const WORKLOAD = "01234567-abcd-ffff-0000-0123456789ab";
 const HOME = "/home/fixture";
+const DOCUMENT = `${HOME}/fixture.txt`;
+const OUTSIDE = "/outside/fixture.txt";
 const ENV = 12;
 const WHEN = "2026-12-01T04:30:08.001Z";
 const ROUTE = `/prefix/api/endpoints/${ENV}/docker`;
@@ -123,7 +130,6 @@ const fixtureContainer = () => ({
 });
 
 it("fails closed on missing identity, unverified transport, root and dangerous Docker profiles", () => {
-	assert.equal(PORTAINER_MACHINE_RELEASED, false);
 	assert.equal(inspectEndpoint(fixtureEndpoint(), ENV), "tcp://engine.invalid:2376");
 	for (const unsafe of [
 		{ Type: 2 },
@@ -221,6 +227,38 @@ it("places the worker grant in a private directory, authenticates once, and reti
 	await assert.rejects(stat(dirname(unused.path)), { code: "ENOENT" });
 });
 
+it("retires an admitted stream when its standing watch closes without a callback or delivers retirement", async () => {
+	for (const terminal of ["closed", "retired"] as const) {
+		type Handle = Awaited<ReturnType<Watchable<boolean>["watch"]>>;
+		const closed = Promise.withResolvers<Awaited<Handle["closed"]>>();
+		const ready = Promise.withResolvers<void>();
+		const retired = Promise.withResolvers<void>();
+		let emit: Parameters<Handle["start"]>[0] | undefined;
+		let stopped = 0;
+		const source: Watchable<boolean> = {
+			value: true,
+			watch: async () => ({
+				value: true,
+				closed: closed.promise,
+				start(listener) {
+					emit = listener;
+				},
+				async stop() {
+					stopped++;
+					return { kind: "stopped" };
+				},
+			}),
+		};
+		const active = watchStanding(source, ctx, ready.resolve, retired.resolve);
+		await ready.promise;
+		if (terminal === "closed") closed.resolve({ kind: "ended" });
+		else await emit?.({ kind: "value", value: true, ops: [], retired: true }, ctx);
+		await retired.promise;
+		await active;
+		assert.equal(stopped, 1);
+	}
+});
+
 function frame(kind: number, id: number, value: Record<string, unknown>, payload: Buffer = Buffer.alloc(0)) {
 	const json = Buffer.from(JSON.stringify(value));
 	const header = Buffer.alloc(13);
@@ -267,6 +305,9 @@ async function portainer(t: TestContext, dir: string) {
 		token: "",
 		requests: 0,
 		gateway: false,
+		dropStart: false,
+		attempts: 0,
+		outsideInfo: 0,
 		holdHello: undefined as (() => Promise<void>) | undefined,
 		holdCreate: undefined as ((closed: Promise<unknown>) => Promise<void>) | undefined,
 	};
@@ -334,6 +375,11 @@ async function portainer(t: TestContext, dir: string) {
 		const body: Buffer[] = [];
 		for await (const chunk of request) body.push(chunk);
 		assert.deepEqual(JSON.parse(Buffer.concat(body).toString()), { Detach: false, Tty: false });
+		record.attempts++;
+		if (record.dropStart) {
+			socket.destroy(); // The full fixed start request arrived. Its outcome is now unknown to the client.
+			return;
+		}
 		if (record.gateway) {
 			socket.end(`HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\nContent-Length: ${KEY.length}\r\n\r\n${KEY}`);
 			return;
@@ -373,13 +419,28 @@ async function portainer(t: TestContext, dir: string) {
 						break;
 					}
 					case "realpath":
-						assert.equal(args.path, HOME);
-						socket.write(mux(frame(2, id, { path: HOME })));
+					case "lstat": {
+						const path = args.path;
+						const file = path === DOCUMENT || path === OUTSIDE;
+						if (args.op === "lstat" && path === OUTSIDE) record.outsideInfo++;
+						assert.ok(
+							file ||
+								path === HOME ||
+								/^\/home\/fixture\/\.local\/share\/pi\/(?:uploads|scratch)(?:\/[a-zA-Z0-9._-]+)?$/.test(path),
+						);
+						socket.write(
+							mux(
+								frame(
+									2,
+									id,
+									args.op === "realpath"
+										? { path }
+										: { kind: file ? "file" : "directory", size: file ? 7 : 0, mtimeSec: 1, mtimeNsec: 0 },
+								),
+							),
+						);
 						break;
-					case "lstat":
-						assert.equal(args.path, HOME);
-						socket.write(mux(frame(2, id, { kind: "directory", size: 0, mtimeSec: 1, mtimeNsec: 0 })));
-						break;
+					}
 					case "exec":
 						assert.deepEqual(args.argv, ["fixture-command"]);
 						assert.equal(args.cwd, HOME);
@@ -426,14 +487,7 @@ it(
 		const fixture = await portainer(t, dir);
 		const root = join(dir, "stage");
 		const plugin = await stagePlugin(root, "portainer");
-		// The shipped source stays gated. Enable only this temporary copy on a silent test host.
-		const gate = join(plugin, "machine-contract.ts");
-		const held = await readFile(gate, "utf8");
-		assert.match(held, /PORTAINER_MACHINE_RELEASED: boolean = false/);
-		await writeFile(
-			gate,
-			held.replace("PORTAINER_MACHINE_RELEASED: boolean = false", "PORTAINER_MACHINE_RELEASED: boolean = true"),
-		);
+		assert.equal(PORTAINER_MACHINE_RELEASED, true, "exercise the unmodified shipped Machine registration");
 		const server = await testServer({ plugins: [root, TEST_MODEL_PROVIDER] }, ctx);
 		try {
 			const h = await testHarness(server, { plugins: [plugin, builtInPlugin("environments")] }, ctx);
@@ -535,7 +589,64 @@ it(
 				);
 				fixture.record.gateway = false;
 				assert.equal(fixture.record.creates, 1, "no retry or fallback after an upgrade failure");
+				assert.equal(fixture.record.attempts, 1);
+				fixture.record.dropStart = true;
+				await assert.rejects(hosts.connect(machine, ctx));
+				fixture.record.dropStart = false;
+				assert.equal(fixture.record.creates, 2, "ambiguous exec start does not replay create");
+				assert.equal(fixture.record.attempts, 2, "ambiguous exec start has no second start or fallback");
+				assert.equal(fixture.record.streams, 0);
 				const keep = (await server.host.registry(MachineConnections, ms)).value;
+				const configureOnly = await person(
+					server,
+					{ name: "Fixture Configure only", in: [h.workspace], role: "editor" },
+					ctx,
+				);
+				const personRole = {
+					workspace: h.workspace,
+					thing: machine,
+					party: { kind: "person", person: configureOnly.person },
+					source: { kind: "manual" },
+					by: { kind: "person", person: by.person },
+				} as const;
+				await things.setRole({ ...personRole, role: "viewer" }, ctx);
+				const move = (user: typeof by) =>
+					run(user, async (c) => {
+						const access = await c.get(SessionAccess, { session: h.session, callerKey: callerKey(user) });
+						const answer = await until(access.answer, (value) => value !== undefined, c);
+						assert.ok(answer);
+						const state = await c.get(AgentKind.contract, { workspace: h.workspace, thing: answer.agentThing });
+						assert.ok(state.moveLocation, "the person can Configure this session");
+						return state.moveLocation({ location }, c);
+					});
+				await assert.rejects(move(configureOnly), /noUse|does not let|not available|Use/);
+				assert.equal(fixture.record.streams, 0);
+				assert.deepEqual(await move(by), location);
+				await run(by, async (c) => {
+					const files = await c.get(Files, { workspace: h.workspace, machine });
+					assert.equal((await until(files.access, () => true, c)).kind, "use");
+					assert.equal((await files.info({ path: OUTSIDE }, c)).kind, "file");
+				});
+				await run(configureOnly, async (c) => {
+					const files = await c.get(Files, { workspace: h.workspace, machine });
+					const access = await until(
+						files.access,
+						(value) => value.kind === "read" && value.folders.includes(HOME),
+						c,
+					);
+					assert.equal(access.kind, "read");
+					assert.equal((await files.info({ path: DOCUMENT }, c)).kind, "file");
+					await assert.rejects(files.info({ path: OUTSIDE }, c), /outside this place's folders/);
+					await assert.rejects(files.makeFolder({ path: `${HOME}/new` }, c));
+				});
+				await things.setRole({ ...personRole, role: "none" }, ctx);
+				await assert.rejects(
+					run(configureOnly, async (c) =>
+						(await c.get(Files, { workspace: h.workspace, machine })).info({ path: DOCUMENT }, c),
+					),
+				);
+				assert.equal(fixture.record.streams, 1, "one shared native Files channel; denied access opens none");
+				assert.equal(fixture.record.outsideInfo, 1, "only Use can inspect the out-of-place entry");
 				const native = await run({ kind: "server" }, async (c) => {
 					assert.equal((await placedLocation(h.workspace, location, c)).folder, HOME);
 					return reachMachine(await c.get(Things, {}), keep, h.workspace, machine, c);
@@ -605,7 +716,7 @@ it(
 				assert.equal((await fresh.fileInfo(HOME, ctx)).ok, false);
 				assert.equal((await native.env.fileInfo(HOME, ctx)).ok, false);
 				await assert.rejects(hosts.connect(machine, ctx));
-				assert.equal(fixture.record.creates, 4);
+				assert.equal(fixture.record.creates, 5);
 
 				const second = await make(by, (await review(by)).review);
 				const entered = Promise.withResolvers<void>();

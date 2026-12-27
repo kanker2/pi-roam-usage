@@ -1127,7 +1127,9 @@ it("reviews a container only after explicit transport confirmation, with live so
 	const workload = "11111111-2222-3333-4444-555555555555";
 	const key = "b".repeat(32);
 	let latest: MakeState<Static<typeof MachineMakeInput>> | undefined;
-	const reviewed = Promise.withResolvers<void>();
+	const stateKind = () => latest?.kind;
+	let reviewed = Promise.withResolvers<void>();
+	let requests = 0;
 	const page = await fixturePage(
 		{
 			tree: {
@@ -1152,6 +1154,7 @@ it("reviews a container only after explicit transport confirmation, with live so
 										container,
 										verifiedHttp1: true,
 									});
+									requests++;
 									await reviewed.promise;
 									return {
 										review: key,
@@ -1198,7 +1201,7 @@ it("reviews a container only after explicit transport confirmation, with live so
 		page.log.calls.some((call) => call.contract === MachineDraft.name && call.method === "review"),
 		false,
 	);
-	await user.click(screen.getByRole("checkbox", { name: /Portainer reaches this dedicated Docker backend/ }));
+	await user.click(screen.getByRole("checkbox", { name: /verified that.*Portainer.*HTTP\/1\.1 only/ }));
 	await waitFor(() => assert.equal(review.disabled, false));
 	input.focus();
 	for (const [viewport, scheme] of [
@@ -1213,7 +1216,7 @@ it("reviews a container only after explicit transport confirmation, with live so
 		assert.equal(review.disabled, false);
 	}
 	await user.click(review);
-	await waitFor(() => assert.equal(latest?.kind, "waiting"));
+	await waitFor(() => assert.equal(stateKind(), "waiting"));
 	reviewed.resolve();
 	await screen.findByText(`Execution account 1000:1000 · Workload ${workload}`);
 	await waitFor(() =>
@@ -1223,10 +1226,47 @@ it("reviews a container only after explicit transport confirmation, with live so
 	await page.behavior.setViewport(DESKTOP, "light");
 	assert.ok(matchMedia("(prefers-color-scheme: light)").matches);
 	assert.equal(input.value, container);
-	assert.equal(latest?.kind, "ready");
+	assert.equal(stateKind(), "ready");
+	const confirmed = () =>
+		screen.getByRole<HTMLInputElement>("checkbox", { name: /verified that.*Portainer.*HTTP\/1\.1 only/ });
+	const environment = screen.getByRole<HTMLInputElement>("textbox", { name: "Docker environment ID" });
+	fireEvent.change(environment, { target: { value: "4" } });
+	assert.equal(confirmed().getAttribute("aria-checked"), "false");
+	assert.equal(review.disabled, true);
+	fireEvent.change(environment, { target: { value: "3" } });
+	await user.click(confirmed());
+	page.behavior.setTicks(endpointB, ["use", "edit"]);
+	await user.click(picker);
+	await user.click(await screen.findByRole("option", { name: "Use only Portainer" }));
+	assert.equal(confirmed().getAttribute("aria-checked"), "false");
+	assert.equal(review.disabled, true);
+	await user.click(picker);
+	await user.click(await screen.findByRole("option", { name: "Editable Portainer" }));
+	await user.click(confirmed());
+	reviewed = Promise.withResolvers<void>();
+	await user.click(review);
+	await waitFor(() => assert.equal(requests, 2));
 	page.behavior.setTicks(endpointA, ["use"]);
-	await waitFor(() => assert.equal(latest?.kind, "missing"));
+	await waitFor(() => assert.equal(picker.textContent, "Source Portainer endpoint"));
+	reviewed.resolve();
+	await waitFor(() => assert.equal(stateKind(), "missing"));
 	assert.equal(screen.queryByText(`Execution account 1000:1000 · Workload ${workload}`), null);
 	assert.equal(review.disabled, true);
+	page.behavior.setTicks(endpointA, ["use", "edit"]);
+	await waitFor(() => assert.equal(picker.textContent, "Editable Portainer"));
+	assert.equal(confirmed().getAttribute("aria-checked"), "false");
+	assert.equal(review.disabled, true);
+	assert.equal(stateKind(), "missing", "a late reply cannot supply a review after Edit returns");
+	await user.click(confirmed());
+	assert.equal(stateKind(), "missing", "re-confirmation also needs a fresh review");
+	await user.click(review);
+	await waitFor(() => assert.equal(stateKind(), "ready"));
+	assert.equal(requests, 3);
+	page.behavior.setTicks(endpointA, ["use"]);
+	await waitFor(() => assert.equal(stateKind(), "missing"));
+	page.behavior.setTicks(endpointA, ["use", "edit"]);
+	await waitFor(() => assert.equal(picker.textContent, "Editable Portainer"));
+	assert.equal(stateKind(), "missing", "the completed review was discarded on loss of Edit");
+	assert.equal(confirmed().getAttribute("aria-checked"), "false");
 	assert.deepEqual(page.errors, []);
 });

@@ -25,7 +25,7 @@ export const messages = portainerPlugin.messages({
 		machineEnvironment: "Docker environment ID",
 		machineContainer: "Full Docker container ID",
 		machineReview: "Review container",
-		machineConfirmHttp1: "I verified that Portainer reaches this dedicated Docker backend over HTTP/1.1 only.",
+		machineConfirmHttp1: "I verified that this dedicated Portainer deployment reaches Docker over HTTP/1.1 only.",
 		machineReviewFirst: "Review the container before making this Machine.",
 		machineReviewed: (user: string, workload: string) => `Execution account ${user} · Workload ${workload}`,
 		machineReviewedEngine: (instance: string, engine: string) => `Portainer ${instance} · Docker Engine ${engine}`,

@@ -22,7 +22,6 @@ import {
 	str,
 	union,
 	until,
-	untilAborted,
 	type WorkspaceId,
 	withAbortSignal,
 } from "@earendil-works/pi-roam/v1";
@@ -53,6 +52,7 @@ import { brokerGrant } from "./machine-broker.server.ts";
 import { CHECK_MS, createExec, inspectExec, inspectTarget, startExec } from "./machine-client.server.ts";
 import { ContainerMachine, type ContainerMachineId, MachineDraft } from "./machine-contract.ts";
 import { fullId, PI_ENV, refused, sameTarget, TargetPin } from "./machine-policy.ts";
+import { watchStanding } from "./machine-standing.server.ts";
 import { MachineTargets } from "./machine-targets.ts";
 import { asTransport, DockerUpgradeGatewayError, dockerChannel } from "./machine-wire.server.ts";
 import { portainerPlugin } from "./plugin.ts";
@@ -254,6 +254,8 @@ export function serveContainerMachines(host: FacetHost<PiRoamPrincipal>, withSou
 			if (!allowed()) throw RESTRICT();
 		};
 		const first = Promise.withResolvers<void>();
+		scope.throwIfAborted();
+		void first.promise.catch(() => undefined);
 		void owner()
 			.root(
 				async (ctx) => {
@@ -263,25 +265,7 @@ export function serveContainerMachines(host: FacetHost<PiRoamPrincipal>, withSou
 						sourceParent: entry.sourceParent,
 						source: entry.pin.selection.source,
 					});
-					// Keep one observation from the first value through revocation, with no gap between bind and use.
-					const watch = await place.ok.watch(ctx);
-					let bound = false;
-					const settled = (ok: boolean) => {
-						if (ok) {
-							bound = true;
-							first.resolve();
-						} else if (bound) standing.abort(DRIFT());
-					};
-					try {
-						settled(watch.value);
-						watch.start(async (call) => {
-							if (call.kind === "value") settled(call.value);
-							else standing.abort(DRIFT());
-						});
-						await untilAborted(ctx);
-					} finally {
-						await watch.stop();
-					}
+					await watchStanding(place.ok, ctx, first.resolve, () => standing.abort(DRIFT()));
 				},
 				withAbortSignal(streamLife, BACKGROUND_CONTEXT),
 			)

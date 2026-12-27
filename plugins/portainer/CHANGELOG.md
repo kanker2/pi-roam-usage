@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.3.0] - 2026-12-27
+
+- Enrol a dedicated Linux container as a Pi Roam Machine for Files and agent execution. Requires verified Portainer HTTPS and a direct, mutually authenticated Docker connection over HTTP/1.1 only. The dashboard and existing endpoint permissions are unchanged.
+
 ## [0.2.10] - 2026-12-27
 
 - Show Send to Agent on standalone resource dashboards. Choose a session and conversation before reviewing the snapshot. Session panes continue to use their own conversation.

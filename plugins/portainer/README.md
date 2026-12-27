@@ -58,7 +58,7 @@ For other operations, see `request_help`. Use `request` for raw `/api` or Docker
 
 ## Native container execution
 
-[Portainer container Machines](docs/container-machines.md) are under a release hold. An endpoint Thing or a container inspection does not grant access through Pi Roam’s Machine picker.
+[Enrol a dedicated Linux container as a Machine](docs/container-machines.md) to use it with Pi Roam Files and agent execution. This requires a separate Portainer deployment pinned to HTTP/1.1 for verified direct Docker connections. An endpoint Thing or a container inspection alone grants no native Machine access.
 
 ## Where the API key goes
 

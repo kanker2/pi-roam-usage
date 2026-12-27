@@ -12,7 +12,7 @@ import {
 	useMessages,
 	useThings,
 } from "@earendil-works/pi-roam/v1/web";
-import { useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { TargetPicker } from "../../shared/target-picker/target-picker.tsx";
 import { type EndpointId, EndpointKind } from "./contract.ts";
 import { MachineDraft, type MachineMakeInput, type MachineReview } from "./machine-contract.ts";
@@ -55,12 +55,25 @@ function ReviewForm({ workspace, onState, blocked }: MakeProps<InputValue>) {
 	const busy = blocked || action.pending;
 	const name = valid ? t("machineName", id.slice(0, 12)) : "";
 	const changed =
-		<T,>(next: (value: T) => void) =>
+		<T,>(next: (value: T) => void, backendChanged = false) =>
 		(value: T) => {
 			latest.current++;
 			setReview(undefined);
+			if (backendChanged) confirmHttp1(false);
 			next(value);
 		};
+	// Returning to Edit after a refused or retiring hold is a fresh review, including for a reply in flight.
+	useLayoutEffect(() => {
+		if (source === null || (from !== undefined && hold.kind === "ready")) return;
+		latest.current++;
+		confirmHttp1(false);
+		setReview(undefined);
+	}, [source, from, hold.kind]);
+	useEffect(() => {
+		if (!review) return;
+		const expires = setTimeout(() => setReview(undefined), 120000);
+		return () => clearTimeout(expires);
+	}, [review]);
 
 	useMakeState(onState, (): MakeState<InputValue> => {
 		if (hold.kind === "loading" || candidates.kind === "loading" || action.pending) return { kind: "waiting", name };
@@ -92,14 +105,14 @@ function ReviewForm({ workspace, onState, blocked }: MakeProps<InputValue>) {
 						items={choices}
 						label={t("machineSource")}
 						placeholder={t("machineSource")}
-						onChange={changed(setSource)}
+						onChange={changed(setSource, true)}
 						value={from ?? null}
 					/>
 				</fieldset>
 			)}
 			<Field.Root disabled={busy}>
 				<Field.Label>{t("machineEnvironment")}</Field.Label>
-				<Input inputMode="numeric" value={environment} onValueChange={changed(setEnvironment)} />
+				<Input inputMode="numeric" value={environment} onValueChange={changed(setEnvironment, true)} />
 			</Field.Root>
 			<Field.Root disabled={busy}>
 				<Field.Label>{t("machineContainer")}</Field.Label>

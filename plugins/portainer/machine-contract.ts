@@ -3,9 +3,9 @@ import { Machine } from "@earendil-works/pi-roam/v1/environments";
 import type { EndpointId } from "./contract.ts";
 import { portainerPlugin } from "./plugin.ts";
 
-// Release hold. Change only after separate real Docker wire, process-reaping and native permissions gates.
-// This is not a setting, environment override, or an activation switch available to agents.
-export const PORTAINER_MACHINE_RELEASED: boolean = false;
+// Verified direct mTLS with dedicated Portainer HTTP/1.1 egress only. The Make review binds the person's
+// transport confirmation to the target. Stock h2 and unauthorised routes fail closed at the fixed upgrade.
+export const PORTAINER_MACHINE_RELEASED: boolean = true;
 
 export const MachineSelection = obj({
 	source: str<EndpointId>({ min: 1, max: 200 }),
