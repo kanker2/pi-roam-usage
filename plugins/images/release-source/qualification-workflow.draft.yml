@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: MIT
+# Local review draft. Move into .github/workflows/ only on a reviewed source-only
+# branch after approval. Before pushing, audit its entire outgoing history for
+# codec blobs, source packs and reports. Do not copy the Images binary into Git.
+name: Images codec source qualification
+on:
+  push:
+    branches: [qualify/images-codec-source-v1]
+permissions:
+  contents: read
+concurrency:
+  group: images-codec-source-qualification
+  cancel-in-progress: false
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Fetch and verify fixed inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -z "$(git ls-files -- plugins/images/vendor/raster-codec-scalar.wasm)"
+          d="$RUNNER_TEMP/images-source"
+          tools="$GITHUB_WORKSPACE/plugins/images/release-source"
+          mkdir -p "$d"/{receipts,bootstrap}
+          "$tools/pack.py" fetch "$d/cache" --with-reference
+          "$tools/pack.py" assemble "$d/cache" "$d/candidate"
+          "$tools/pack.py" verify "$d/candidate" --extract "$d/extracted"
+          cp "$d/candidate/SHA256SUMS" "$d/receipts-candidate.sha256"
+          "$d/extracted/build/container.sh" prepare "$d/bootstrap"
+      - name: Rebuild the baseline and five independently modified libraries
+        shell: bash
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/images-source"
+          node --version
+          "$d/extracted/build/qualify.sh" "$d/extracted" "$d/bootstrap" \
+            "$d/cache/raster-codec-scalar.wasm" "$d/receipts"
+      - name: Select text evidence for review
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/images-source"
+          mkdir -p "$d/text-evidence"
+          if [[ -d "$d/receipts" ]]; then
+            cd "$d/receipts"
+            find . -type f \( -name '*.json' -o -name '*.sha256' -o -name '*.tsv' -o -name '*.patch' \
+              -o -name 'toolchain.txt' -o -name '*.log' \) -print0 | \
+              xargs -0r cp --parents -t "$d/text-evidence" --
+          fi
+          if [[ -f "$d/receipts-candidate.sha256" ]]; then
+            cp "$d/receipts-candidate.sha256" "$d/text-evidence/"
+          fi
+      - name: Save review receipts only
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: images-codec-qualification-receipts
+          path: ${{ runner.temp }}/images-source/text-evidence
+          if-no-files-found: warn
+          retention-days: 7
