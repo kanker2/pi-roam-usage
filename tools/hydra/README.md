@@ -94,6 +94,20 @@ The private parent socket accepts `?` followed by the 32 hexadecimal characters 
 printf '?%s' "$slot" | socat -t 2 - "UNIX-CONNECT:$PI_HYDRA_DIR/connect"
 ```
 
+## Diagnose enrolment
+
+On the guest, inspect the latest enrolment lines from `journalctl -u pi-hydra.service`. They identify the stage that failed or timed out: reading the local offer, connecting to the parent, sending the hello, reading the acknowledgement or persisting it locally. `stage=persist outcome=paired` means the guest received the acknowledgement and finished updating its local state. A stalled journal can drop diagnostic lines; it does not hold up the link.
+
+The parent’s private `connect` socket accepts a single `!` as a read-only query. Run this as the parent user:
+
+```sh
+printf '!' | socat -t 2 - "UNIX-CONNECT:$PI_HYDRA_DIR/connect"
+```
+
+Compare snapshots before and after a guest attempt. Counters cover the whole parent since it started; they do not identify a guest or slot. Increases in `handshake_complete`, `hello_failed`, `claim_failed` and `ack_sent` distinguish an authenticated connection, an invalid or incomplete hello, a failed claim and an acknowledgement queued by the parent. Check the guest’s journal to confirm receipt. The query opens no remote stream and reads no pairing files.
+
+On either end `relay=ready` means the endpoint is registered with at least one configured home relay. It does not show whether that relay can reach the peer. `pending` means no home relay was connected at the time of the snapshot; `disabled` means the route uses direct addresses only. The diagnostics emit no addresses, relay origins, peer IDs, slots or invitation contents.
+
 ## Link history
 
 Every 15 seconds the parent samples active connections independently of the revocation check. Only the previous counters and monotonic timestamp remain in memory per link. The slot’s private `history.v1` file uses 36,288 bytes: 60 one-minute, 96 quarter-hour and 168 hourly records. Records roll over in place. Queries ignore expired records even while the machine is offline. Reconnecting starts a fresh rate baseline. An abrupt shutdown can lose recent writes. History is diagnostic data, not an audit log or an input to admission.

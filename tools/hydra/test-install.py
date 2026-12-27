@@ -33,7 +33,7 @@ sock = 'pi-hydra-env.socket'
 units = root / 'systemd'
 home = root / 'var' / 'pi-hydra-link'
 work = root / 'var' / 'pi-hydra'
-bin = root / 'lib' / 'pi-hydra'
+bin = root / 'usr/local/lib/pi-hydra'
 
 def save(event):
     d['events'].append(event)
@@ -109,9 +109,26 @@ elif op == 'stat':
         if 'uid' in i and str(file) == i['home']:
             u = i['uid']
             g = i['gid']
+    if str(file) in d.get('foreign_paths', []):
+        u = os.geteuid() + 1
+    if args[1] == '%C':
+        label = d.get('labels', {}).get(str(file.resolve()), d.get('site_labels', {}).get(file.name, 'lib_t'))
+        print(f'system_u:object_r:{label}:s0')
+        sys.exit(0)
     values = {'%u': str(u), '%g': str(g), '%a': format(stat.S_IMODE(s.st_mode), 'o'),
               '%h': str(s.st_nlink), '%s': str(s.st_size)}
     print(' '.join(values[x] for x in args[1].split()))
+elif op == 'chcon':
+    assert args[:4] == ['-h', '-t', 'bin_t', '--'] and len(args) == 5
+    file = Path(args[4])
+    assert file.is_file() and not file.is_symlink() and file == file.resolve()
+    assert file.parent.parent in (bin.resolve(), root / 'var/usrlocal/lib/pi-hydra')
+    assert file.parent.name.startswith('release.') and file.name in ('pi-roam-hydra', 'run-env')
+    if d.get('deny_label') == file.name:
+        save('label denied ' + file.name)
+        sys.exit(1)
+    d.setdefault('labels', {})[str(file)] = 'bin_t'
+    save('label ' + file.name)
 elif op == 'od':
     # Architecture check is real shell/awk; mock just the header so the
     # fake binaries can be executable version-reporting scripts on either CPU.
@@ -184,7 +201,7 @@ class Installer(unittest.TestCase):
         self.root = Path(self.tmp.name)
         self.commands = self.root / "commands"
         self.bundle = self.root / "bundle"
-        self.bin = self.root / "lib/pi-hydra"
+        self.bin = self.root / "usr/local/lib/pi-hydra"
         self.home = self.root / "var/pi-hydra-link"
         self.work = self.root / "var/pi-hydra"
         self.units = self.root / "systemd"
@@ -197,7 +214,7 @@ class Installer(unittest.TestCase):
         stub = self.commands / "stub"
         stub.write_text(f"#!{sys.executable}\n" + STUB)
         stub.chmod(0o700)
-        for c in "uname id getent groupadd useradd install stat od systemd-analyze systemctl".split():
+        for c in "uname id getent groupadd useradd install stat chcon od systemd-analyze systemctl".split():
             (self.commands / c).symlink_to(stub.name)
         self.command("sleep", "exit 0")
         self.command("runuser", f'''
@@ -211,9 +228,11 @@ exec "$@"
             "PATH=/usr/sbin:/usr/bin:/sbin:/bin": f"PATH={shlex.quote(str(self.commands))}:/usr/bin:/bin",
             "root_uid=0": f"root_uid={os.geteuid()}",
             "bindir=/usr/local/lib": f"bindir={shlex.quote(str(self.bin.parent))}",
+            "mutable_local=/var/usrlocal": f"mutable_local={shlex.quote(str(self.root / 'var/usrlocal'))}",
             "unitdir=/etc/systemd/system": f"unitdir={shlex.quote(str(self.units))}",
             "vardir=/var/lib": f"vardir={shlex.quote(str(self.home.parent))}",
             "rundir=/run": f"rundir={shlex.quote(str(self.root / 'run'))}",
+            "selinux_enforce=/sys/fs/selinux/enforce": f"selinux_enforce={shlex.quote(str(self.root / 'selinux-enforce'))}",
         }.items():
             self.assertEqual(script.count(before), 1)
             script = script.replace(before, after)
@@ -222,6 +241,12 @@ exec "$@"
         self.assertEqual(script.count(rename_parent), 1)
         kill_flag = shlex.quote(str(self.root / "kill-route-rename"))
         script = script.replace(rename_parent, f'if [ -e {kill_flag} ]; then rm -- {kill_flag}; kill -KILL $$; fi\n        ' + rename_parent)
+        # Interrupt after both labels are durable but before stopping the old process.
+        label_before_stop = 'label_entrypoints "$new" "$labels" || fail "$label_error"\nbl='
+        self.assertEqual(script.count(label_before_stop), 1)
+        kill_flag = shlex.quote(str(self.root / "kill-labelled-activation"))
+        script = script.replace(label_before_stop, label_before_stop.replace(
+            '\nbl=', f'\nif [ -e {kill_flag} ]; then rm -- {kill_flag}; kill -KILL $$; fi\nbl='))
         (self.bundle / "install.sh").write_text(script)
         for f in ("run-env", "pi-hydra.service", "pi-hydra-env.socket", "pi-hydra-env@.service"):
             shutil.copyfile(SOURCES / f, self.bundle / f)
@@ -265,13 +290,20 @@ exec "$@"
     def assert_deployment(self, release):
         self.assertEqual(os.readlink(self.bin / "current"), release)
         for unit in ("pi-hydra.service", "pi-hydra-env.socket", "pi-hydra-env@.service"):
-            self.assertEqual((self.units / unit).resolve(), self.bin / release / unit)
+            fragment = self.units / unit
+            if self.bin == self.bin.resolve():
+                self.assertEqual(fragment.resolve(), (self.bin / release / unit).resolve())
+            else:
+                self.assertFalse(fragment.is_symlink())
+                self.assertEqual(stat.S_IMODE(fragment.stat().st_mode), 0o644)
+                self.assertEqual(fragment.read_bytes(), (self.bin / release / unit).read_bytes())
         self.assertEqual(os.readlink(self.units / "multi-user.target.wants/pi-hydra.service"),
                          str(self.units / "pi-hydra.service"))
         self.assertEqual(os.readlink(self.units / "sockets.target.wants/pi-hydra-env.socket"),
                          str(self.units / "pi-hydra-env.socket"))
         self.assertCountEqual(self.state()["active"], ["pi-hydra.service", "pi-hydra-env.socket"])
         self.assertFalse((self.bin / ".transaction").exists())
+        self.assertFalse((self.bin / ".label-restart").exists())
 
     def test_preflight_invalid_route_and_compatibility(self):
         for route in ("https://with@host", "https://relay.example/path", "https://relay.example/",
@@ -382,6 +414,172 @@ exec "$@"
         self.assertFalse(any(line.startswith(("Environment=HOME=", "Environment=SHELL=")) for line in unit))
         self.assertEqual((self.units / "pi-hydra.service").read_bytes(), (SOURCES / "pi-hydra.service").read_bytes())
         self.assertEqual((self.units / "pi-hydra-env.socket").read_bytes(), (SOURCES / "pi-hydra-env.socket").read_bytes())
+
+    def immutable_local(self):
+        alias = self.bin.parent.parent
+        self.bin.parent.rmdir()
+        alias.rmdir()
+        target = self.root / "var/usrlocal"
+        (target / "lib").mkdir(parents=True, mode=0o755)
+        alias.symlink_to("../var/usrlocal")
+        return alias, target
+
+    def test_immutable_install_upgrade_rollback_and_uninstall(self):
+        alias, target = self.immutable_local()
+        external, accounts = self.existing_account()
+        self.config(accounts=accounts)
+        self.run_installer("--user", "work-user")
+        first = os.readlink(self.bin / "current")
+        self.assert_custom_deployment(first)
+        self.assertEqual(self.bin.resolve(), target / "lib/pi-hydra")
+        # The unit definitions must still be readable when /var has not mounted.
+        hidden = target.with_name("unmounted")
+        target.rename(hidden)
+        try:
+            self.assertFalse(self.bin.exists())
+            self.assertIn("RequiresMountsFor=/var ", (self.units / "pi-hydra.service").read_text())
+            self.assertIn("RequiresMountsFor=/var ", (self.units / "pi-hydra-env@.service").read_text())
+            self.assertTrue((self.units / "sockets.target.wants/pi-hydra-env.socket").is_file())
+            self.assertTrue((self.units / "multi-user.target.wants/pi-hydra.service").is_file())
+        finally:
+            hidden.rename(target)
+        self.assertEqual(os.readlink(alias), "../var/usrlocal")
+        # A manager can report FragmentPath under the resolved tree. Also exercise the absolute link spelling.
+        alias.unlink()
+        alias.symlink_to(target)
+        self.fake_binary("pi-roam-hydra", "0.1.1")
+        env_unit = self.bundle / "pi-hydra-env@.service"
+        fresh = "# fixture upgrade"
+        env_unit.write_text(env_unit.read_text() + fresh + "\n")
+        self.config(fail_start="pi-hydra.service")
+        failure = self.run_installer("upgrade", code=1)
+        self.assertNotIn("recovery incomplete", failure, failure)
+        self.assert_custom_deployment(first)
+        self.assertNotIn(fresh, (self.units / env_unit.name).read_text())
+        self.run_installer("upgrade")
+        self.assert_custom_deployment(os.readlink(self.bin / "current"))
+        self.assertIn(fresh, (self.units / env_unit.name).read_text())
+        self.run_installer("rollback")
+        self.assert_custom_deployment(first)
+        self.assertNotIn(fresh, (self.units / env_unit.name).read_text())
+        self.run_installer("uninstall")
+        self.assertFalse((self.bin / "current").exists())
+        self.assertEqual((self.home / "key").read_bytes(), b"k" * 32)
+        self.assertEqual((external / "keep").read_bytes(), b"not managed by Hydra\n")
+
+    def test_selinux_labels_entrypoints_and_repairs_same_bundle(self):
+        self.immutable_local()
+        (self.root / "selinux-enforce").write_text("1\n")
+        self.run_installer()
+        first = os.readlink(self.bin / "current")
+        files = [str((self.bin / first / name).resolve()) for name in ("pi-roam-hydra", "run-env")]
+        state = self.state()
+        self.assertEqual(state["labels"], dict.fromkeys(files, "bin_t"))
+        for name in ("pi-roam-hydra", "run-env"):
+            self.assertLess(state["events"].index("label " + name), state["events"].index("start pi-hydra.service"))
+        identity = (self.home / "key").read_bytes()
+        # A system-wide relabel has restored the stock library context.
+        self.config(labels={}, events=[])
+        self.run_installer("upgrade")
+        self.assert_deployment(first)
+        self.assertEqual(self.state()["labels"], dict.fromkeys(files, "bin_t"))
+        self.assertEqual(self.state()["events"].count("stop pi-hydra.service"), 1)
+        self.assertEqual((self.home / "key").read_bytes(), identity)
+        self.config(events=[])
+        self.run_installer("upgrade")
+        self.assertEqual(self.state()["events"], [])
+
+    def test_selinux_interrupted_repair_restarts_the_same_release(self):
+        (self.root / "selinux-enforce").write_text("1\n")
+        self.run_installer()
+        first = os.readlink(self.bin / "current")
+        self.config(labels={}, events=[])
+        (self.root / "kill-labelled-activation").touch()
+        self.run_installer("upgrade", code=-9)
+        self.assertFalse((self.bin / ".transaction").exists())
+        self.assertTrue((self.bin / ".label-restart").is_file())
+        self.assertEqual(self.state()["events"], ["label pi-roam-hydra", "label run-env"])
+        self.run_installer("upgrade")
+        self.assert_deployment(first)
+        self.assertEqual(self.state()["events"].count("stop pi-hydra.service"), 1)
+        self.assertEqual(self.state()["events"].count("start pi-hydra.service"), 1)
+
+    def test_selinux_failed_same_release_repair_allows_uninstall(self):
+        (self.root / "selinux-enforce").write_text("1\n")
+        self.run_installer()
+        identity = (self.home / "key").read_bytes()
+        self.config(labels={}, events=[], deny_label="run-env")
+        self.assertIn("SELinux executable labels", self.run_installer("upgrade", code=1))
+        self.assertEqual(self.state()["events"], ["label pi-roam-hydra", "label denied run-env"])
+        self.assertCountEqual(self.state()["active"], ["pi-hydra.service", "pi-hydra-env.socket"])
+        self.assertFalse((self.bin / ".transaction").exists())
+        self.assertTrue((self.bin / ".label-restart").is_file())
+        self.run_installer("uninstall")
+        self.assertFalse((self.bin / ".label-restart").exists())
+        self.assertEqual((self.home / "key").read_bytes(), identity)
+
+    def test_selinux_label_failure_leaves_previous_release_running(self):
+        (self.root / "selinux-enforce").write_text("1\n")
+        self.config(site_labels={"run-env": "site_hydra_exec_t"})
+        self.run_installer()
+        first = os.readlink(self.bin / "current")
+        self.assertNotIn("label run-env", self.state()["events"])
+        self.fake_binary("pi-roam-hydra", "0.1.1")
+        self.config(deny_label="pi-roam-hydra", events=[])
+        self.assertIn("SELinux executable labels", self.run_installer("upgrade", code=1))
+        self.assert_deployment(first)
+        self.assertEqual(self.state()["events"], ["label denied pi-roam-hydra"])
+        # Older retained releases without the label still work on rollback.
+        self.config(deny_label=None)
+        self.run_installer("upgrade")
+        first_exe = str((self.bin / first / "pi-roam-hydra").resolve())
+        labels = self.state()["labels"]
+        del labels[first_exe]
+        self.config(labels=labels, events=[])
+        self.run_installer("rollback")
+        self.assert_deployment(first)
+        self.assertEqual(self.state()["labels"][first_exe], "bin_t")
+        self.assertNotIn("label run-env", self.state()["events"])
+        # The failure path also prepares the previous release before starting it.
+        labels = self.state()["labels"]
+        del labels[first_exe]
+        self.config(labels=labels, events=[], fail_start="pi-hydra.service")
+        failure = self.run_installer("upgrade", code=1)
+        self.assertNotIn("recovery incomplete", failure)
+        self.assert_deployment(first)
+        self.assertEqual(self.state()["labels"][first_exe], "bin_t")
+
+    def test_immutable_path_refuses_other_redirects_or_unsafe_owners_and_modes(self):
+        alias, target = self.immutable_local()
+        self.config(foreign_paths=[str(alias)])
+        self.assertIn("Unsafe or missing system directory", self.run_installer(code=1))
+        self.no_mutation()
+        self.config(foreign_paths=[])
+        target.chmod(0o777)
+        self.assertIn("Unsafe or missing system directory", self.run_installer(code=1))
+        self.no_mutation()
+        target.chmod(0o755)
+        alias.unlink()
+        indirect = target.with_name("indirect")
+        indirect.symlink_to(target)
+        alias.symlink_to("../var/indirect")
+        self.assertEqual(alias.resolve(), target)
+        self.assertIn("Unsafe or missing system directory", self.run_installer(code=1))
+        self.no_mutation()
+        alias.unlink()
+        # readlink through command substitution without a sentinel would lose the newline.
+        target.with_name("usrlocal\n").symlink_to(target)
+        alias.symlink_to("../var/usrlocal\n")
+        self.assertEqual(alias.resolve(), target)
+        self.assertIn("Unsafe or missing system directory", self.run_installer(code=1))
+        self.no_mutation()
+        alias.unlink()
+        alias.symlink_to(target)
+        library = target / "lib"
+        library.rmdir()
+        library.symlink_to(self.root / "vendor")
+        self.assertIn("Unsafe or missing system directory", self.run_installer(code=1))
+        self.no_mutation()
 
     def test_existing_account_rerun_upgrade_rollback_and_uninstall(self):
         external, accounts = self.existing_account()

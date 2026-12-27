@@ -1,3 +1,15 @@
+## [0.3.4] - 2026-12-27
+
+- Fix enrolment on Fedora with SELinux enforcing. The installer corrects the library label on Hydra’s two systemd executables before starting them.
+
+## [0.3.3] - 2026-12-27
+
+- Diagnose enrolment with stage labels in the guest journal and aggregate counters on the private parent socket. Neither includes addresses, peer IDs, slots or invitations.
+
+## [0.3.2] - 2026-12-27
+
+- Install and maintain Hydra on immutable Linux hosts with the standard root-owned `/usr/local` link to `/var/usrlocal`. Other redirected or writable system paths remain refused.
+
 ## [0.3.1] - 2026-12-27
 
 - Request installation over a trusted native Machine connection. A Pi owner approves it in Inbox; the pairing record stays on the installer’s private input.

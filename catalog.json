@@ -144,6 +144,54 @@
       "contributors": []
     },
     {
+      "slug": "gitea",
+      "pluginName": "rcarmo.gitea",
+      "packageName": "@rcarmo/pi-roam-plugin-gitea",
+      "title": "Gitea Tracker",
+      "version": "0.1.0",
+      "description": "Track recent issues, pull requests and daily activity on a self-hosted Gitea instance, and manage repositories.",
+      "icon": "cloud_sync",
+      "iconSvg": "plugins/gitea/icon.svg",
+      "default": "off",
+      "path": "plugins/gitea",
+      "facets": [
+        "server",
+        "worker",
+        "web"
+      ],
+      "requires": [
+        "pi.chrome",
+        "pi.coding",
+        "pi.commands",
+        "pi.harness",
+        "pi.preferences",
+        "pi.secrets",
+        "pi.sessions",
+        "pi.transcript"
+      ],
+      "tags": [
+        "activity",
+        "charts",
+        "gitea",
+        "homelab",
+        "issues",
+        "pull requests",
+        "repositories"
+      ],
+      "compatibleVersions": "^1.10.0",
+      "homepage": "https://rcarmo.github.io/pi-roam-plugins/plugins/gitea/",
+      "install": {
+        "source": "git:github.com/rcarmo/pi-roam-plugins",
+        "enable": "pi-roam plugin on rcarmo.gitea"
+      },
+      "updatedAt": "2026-12-27",
+      "owner": {
+        "login": "rcarmo",
+        "url": "https://github.com/rcarmo"
+      },
+      "contributors": []
+    },
+    {
       "slug": "github",
       "pluginName": "rcarmo.github",
       "packageName": "@rcarmo/pi-roam-plugin-github",
@@ -240,7 +288,7 @@
       "pluginName": "rcarmo.hydra",
       "packageName": "pi-roam-hydra",
       "title": "Hydra",
-      "version": "0.3.1",
+      "version": "0.3.4",
       "description": "Connect Linux machines to Pi Roam over Iroh with a single-use installation command.",
       "icon": "settings_ethernet",
       "iconSvg": "plugins/hydra/icon.svg",
