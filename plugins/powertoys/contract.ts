@@ -368,6 +368,13 @@ export const ComposerResizePreference = powertoysPlugin.preference<boolean>("com
 	default: true,
 });
 
+/** Opts this person into the conversation composer microphone. */
+export const VoiceDictationPreference = powertoysPlugin.preference<boolean>("voice-dictation", {
+	version: 1,
+	schema: bool(),
+	default: false,
+});
+
 /** Hides the solo "Invite people to this session" chip above the compose box while keeping active collaborator chips visible. */
 export const HideInvitePreference = powertoysPlugin.preference<boolean>("hide-invite", {
 	version: 1,

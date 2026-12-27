@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.7.22] - 2026-12-27
+
+- Move composer dictation from the standalone Voice plugin into PowerToys. Turn on **Enable voice dictation** in **Your preferences → PowerToys** to show the microphone. Updating does not turn it on.
+
 ## [0.7.21] - 2026-12-27
 
 - Keep local image thumbnails and adjacent previews in place when opening and closing quick look from an answer.

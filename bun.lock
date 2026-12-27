@@ -189,7 +189,7 @@
     },
     "plugins/powertoys": {
       "name": "@rcarmo/pi-roam-plugin-powertoys",
-      "version": "0.7.21",
+      "version": "0.7.22",
       "dependencies": {
         "@earendil-works/pi-images": "0.1.1",
         "htmlparser2": "12.0.0",
@@ -291,16 +291,6 @@
       },
       "devDependencies": {
         "@earendil-works/pi-roam": "^1.11.0",
-      },
-      "peerDependencies": {
-        "@earendil-works/pi-roam": "^1.10.0",
-      },
-    },
-    "plugins/voice": {
-      "name": "@rcarmo/pi-roam-plugin-voice",
-      "version": "0.1.0",
-      "devDependencies": {
-        "@earendil-works/pi-roam": "^1.12.0",
       },
       "peerDependencies": {
         "@earendil-works/pi-roam": "^1.10.0",
@@ -592,8 +582,6 @@
     "@rcarmo/pi-roam-plugin-usage": ["@rcarmo/pi-roam-plugin-usage@workspace:plugins/usage"],
 
     "@rcarmo/pi-roam-plugin-viewer": ["@rcarmo/pi-roam-plugin-viewer@workspace:plugins/viewer"],
-
-    "@rcarmo/pi-roam-plugin-voice": ["@rcarmo/pi-roam-plugin-voice@workspace:plugins/voice"],
 
     "@rcarmo/pi-roam-plugin-webterm": ["@rcarmo/pi-roam-plugin-webterm@workspace:plugins/webterm"],
 
