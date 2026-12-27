@@ -68,6 +68,9 @@ async function mount(
 		partial: !options.shot,
 		clipped: false,
 		public: true,
+		code: { commits: { status: "ready", at: now }, pushes: { status: "ready", at: now } },
+		commits: { branch: "main", rows: [] },
+		pushes: { rows: [], limited: false },
 		description: "Old description",
 		website: "https://website.example",
 		days: options.shot
@@ -111,6 +114,10 @@ async function mount(
 			commits: {
 				branch: "main",
 				rows: [{ sha, author: "alex", title: "Bound refresh requests", at: now - 60_000 }],
+			},
+			pushes: {
+				rows: [{ id: 8, branch: "feature/retry", author: "alex", at: now - 120_000, count: 4 }],
+				limited: false,
 			},
 			releases: [{ id: 9, tag: "v0.4.0", title: "Refresh improvements", at: now - 3600_000 }],
 		},
@@ -595,7 +602,11 @@ it("ignores late detail and diff results after changing items or losing reposito
 it("renders the synthetic tracker screenshot with the new controls and real chart series", async (test) => {
 	const { screen, behavior, user } = await mount(test, { shot: true });
 	await screen.findByText("Published releases");
-	for (const viewport of [{ ...DESKTOP, width: 720, height: 730 }, PHONE]) {
+	await screen.findByText("feature/retry");
+	for (const viewport of [
+		{ ...DESKTOP, width: 720, height: 800 },
+		{ ...PHONE, height: 980 },
+	]) {
 		for (const scheme of ["light", "dark"] as const) {
 			await behavior.setViewport(viewport, scheme);
 			await saveSnapshot("pane", viewport.width, scheme);
@@ -611,4 +622,50 @@ it("renders the synthetic tracker screenshot with the new controls and real char
 		window.scrollTo(0, 0);
 		await saveSnapshot("details", wide.width, scheme);
 	}
+});
+
+it("shows branch push time separately from commit time and keeps quiet tracked repositories visible", async (test) => {
+	const { screen, snapshot, replace, behavior, sends } = await mount(test);
+	const privateRepo = await screen.findByRole("region", { name: "team/private" });
+	const privateContent = within(privateRepo);
+	const pushes = privateContent.getByRole("region", { name: "Branch pushes" });
+	const commits = privateContent.getByRole("region", { name: "Commits on main" });
+	within(pushes).getByText("feature/retry");
+	within(pushes).getByText("alex · 4 commits reported");
+	const pushTime = pushes.querySelector("time");
+	const commitTime = commits.querySelector("time");
+	assert.match(pushTime?.title ?? "", /^Pushed /);
+	assert.match(commitTime?.title ?? "", /^Committed /);
+	assert.notEqual(pushTime?.dateTime, commitTime?.dateTime);
+	assert.ok(!within(pushes).queryByRole("button", { name: /Send/ }));
+	assert.equal(sends.length, 0);
+	for (const viewport of [DESKTOP, PHONE]) {
+		for (const scheme of ["light", "dark"] as const) {
+			await behavior.setViewport(viewport, scheme);
+			assert.equal(window.matchMedia(`(prefers-color-scheme: ${scheme})`).matches, true);
+			assert.ok(privateRepo.scrollWidth <= privateRepo.clientWidth + 1);
+		}
+	}
+	const [published, tracked] = snapshot.rows;
+	const rows = [
+		{
+			...published!,
+			active: 0,
+			items: [],
+			code: { commits: { status: "unavailable" }, pushes: { status: "ready", at: snapshot.last } },
+		} satisfies Repo,
+		{
+			...tracked!,
+			code: { commits: { status: "ready", at: snapshot.last }, pushes: { status: "failed", at: snapshot.last } },
+		} satisfies Repo,
+	];
+	replace({ ...snapshot, rows });
+	await within(pushes).findByText(/Stale · last read/);
+	within(pushes).getByText("feature/retry");
+	const quiet = within(screen.getByRole("region", { name: "team/public" }));
+	quiet.getByText(/Unavailable from Gitea/);
+	quiet.getByText(/No branch pushes in the visible 24-hour feed/);
+	assert.ok(!quiet.queryByRole("table"));
+	replace({ ...snapshot, rows: [{ ...rows[0]!, pushes: { rows: [], limited: true } }, rows[1]!] });
+	await quiet.findByText(/Activity scan limit reached/);
 });

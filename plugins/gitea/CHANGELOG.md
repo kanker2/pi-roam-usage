@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.2.1] - 2026-12-27
+
+- Show recent branch pushes from Gitea's repository activity feed, with branch and event time separate from default-branch commit time.
+- Keep commit and push sections visible when the feeds are empty, stale or unavailable. Refresh pre-push caches once within the existing schedule.
+
 ## [0.2.0] - 2026-12-27
 
 - Show issue and pull request state and comment counts, plus recent default-branch commits and published releases where Gitea supplies them.

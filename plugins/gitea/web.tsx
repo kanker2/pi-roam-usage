@@ -39,6 +39,7 @@ import { usePaneSendDeadline } from "../../shared/send-to-agent/use-deadline.ts"
 import { TransferPicker } from "../../shared/transfer-picker/transfer-picker.tsx";
 import {
 	DAY,
+	type Feed,
 	GiteaPaneClose,
 	type Item,
 	LIMIT,
@@ -150,7 +151,7 @@ export function Dashboard({ client, state, target }: Props & { target?: SendTarg
 		return () => clearInterval(timer);
 	}, []);
 	const origin = httpsOrigin(state.origin);
-	const active = useMemo(() => recent(origin ? state.rows : [], now), [origin, state.rows, now]);
+	const rows = useMemo(() => recent(origin ? state.rows : [], now), [origin, state.rows, now]);
 	const toggle = useCallback((name: string) => {
 		setExpanded((current) => {
 			const next = new Set(current);
@@ -171,7 +172,7 @@ export function Dashboard({ client, state, target }: Props & { target?: SendTarg
 	useEffect(() => {
 		if (
 			detail &&
-			!active.some(
+			!rows.some(
 				(row) =>
 					state.settings.repos.includes(row.name) &&
 					!state.failed.includes(row.name) &&
@@ -181,8 +182,8 @@ export function Dashboard({ client, state, target }: Props & { target?: SendTarg
 		) {
 			setDetail(undefined);
 		}
-	}, [active, detail, expanded, state.settings.repos, state.failed]);
-	const changes = active.flatMap((row) => row.items);
+	}, [rows, detail, expanded, state.settings.repos, state.failed]);
+	const changes = rows.flatMap((row) => row.items);
 	const pulls = changes.filter((item) => item.pr).length;
 	const selected = state.settings.repos.length > 0;
 	const pending = state.busy || action.pending;
@@ -193,7 +194,7 @@ export function Dashboard({ client, state, target }: Props & { target?: SendTarg
 			? t("setup")
 			: !state.last && !pending
 				? t("waiting")
-				: !active.length && !state.failed.length && !pending
+				: !rows.length && !state.failed.length && !pending
 					? t("quiet")
 					: null;
 	return (
@@ -243,7 +244,7 @@ export function Dashboard({ client, state, target }: Props & { target?: SendTarg
 			<div data-selectable="" className={styles.body}>
 				{empty && <RowNote>{empty}</RowNote>}
 				{origin &&
-					active.map((row) => (
+					rows.map((row) => (
 						<Repository
 							key={row.name}
 							row={row}
@@ -337,11 +338,11 @@ const Repository = memo(function Repository({
 						{t("stale")} · {stamp(row.at)}
 					</small>
 				)}
-				{!row.items.length && <small>{t("activity", age(row.active))}</small>}
+				{!row.items.length && row.active >= now - DAY && <small>{t("activity", age(row.active))}</small>}
 				{row.partial && <small>{t("partial")}</small>}
 				{row.clipped && <small>{t("clipped")}</small>}
 			</div>
-			<History name={row.name} days={row.days} />
+			{row.active >= now - DAY && <History name={row.name} days={row.days} />}
 			{row.items.length > 0 && (
 				<table className={styles.work} aria-label={t("table", row.name)}>
 					<tbody>
@@ -452,62 +453,102 @@ const Repository = memo(function Repository({
 					</Button>
 				</div>
 			)}
-			{row.commits && row.commits.rows.length > 0 && (
-				<section className={styles.activityList}>
-					<h3>{t("commitsOn", row.commits.branch)}</h3>
-					<ul>
-						{row.commits.rows.map(({ sha, title, author, at }) => {
-							const short = sha.slice(0, 10);
-							const key = commitKey(row.name, sha);
-							const open = canRead && detail === key;
-							const inspector = `${id}-${sha}`;
-							const link =
-								repoUrl && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha) ? `${repoUrl}/commit/${sha}` : null;
-							return (
-								<li key={sha}>
-									<div className={styles.activityRow}>
-										<div>
-											{link ? (
-												<a href={link} rel="noreferrer" target="_blank">
-													<code>{short}</code> {title || t("unnamedCommit")}
-												</a>
-											) : (
-												<>
-													{short} {title || t("unnamedCommit")}
-												</>
+			<div className={styles.codeActivity}>
+				<section className={styles.activityList} aria-labelledby={`${id}-commits`}>
+					<h3 id={`${id}-commits`}>{row.commits ? t("commitsOn", row.commits.branch) : t("commits")}</h3>
+					<FeedNote
+						kind="commits"
+						state={row.code?.commits}
+						stale={stale}
+						now={now}
+						count={row.commits?.rows.length ?? 0}
+					/>
+					{row.commits && row.commits.rows.length > 0 && (
+						<ul>
+							{row.commits.rows.map(({ sha, title, author, at }) => {
+								const short = sha.slice(0, 10);
+								const key = commitKey(row.name, sha);
+								const open = canRead && detail === key;
+								const inspector = `${id}-${sha}`;
+								const link =
+									repoUrl && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha) ? `${repoUrl}/commit/${sha}` : null;
+								return (
+									<li key={sha}>
+										<div className={styles.activityRow}>
+											<div>
+												{link ? (
+													<a href={link} rel="noreferrer" target="_blank">
+														<code>{short}</code> {title || t("unnamedCommit")}
+													</a>
+												) : (
+													<>
+														{short} {title || t("unnamedCommit")}
+													</>
+												)}
+												{author && <small className={styles.itemMeta}>{author}</small>}
+											</div>
+											{link && canRead && (
+												<Button
+													density="compact"
+													hierarchy="tertiary"
+													aria-label={t("commitDiff", short)}
+													aria-expanded={open}
+													aria-controls={open ? inspector : undefined}
+													disabled={!open && rateLimited}
+													onClick={() => onDetail(key)}
+												>
+													{t(open ? "hideDiff" : "viewDiff")}
+												</Button>
 											)}
-											{author && <small className={styles.itemMeta}>{author}</small>}
+											<time title={t("committedAt", stamp(at))} dateTime={new Date(at).toISOString()}>
+												{age(at)}
+											</time>
 										</div>
-										{link && canRead && (
-											<Button
-												density="compact"
-												hierarchy="tertiary"
-												aria-label={t("commitDiff", short)}
-												aria-expanded={open}
-												aria-controls={open ? inspector : undefined}
-												disabled={!open && rateLimited}
-												onClick={() => onDetail(key)}
-											>
-												{t(open ? "hideDiff" : "viewDiff")}
-											</Button>
+										{open && (
+											<DiffPreview
+												client={client}
+												binding={binding}
+												repo={row.name}
+												commit={sha}
+												id={inspector}
+											/>
 										)}
-										<time dateTime={new Date(at).toISOString()}>{age(at)}</time>
-									</div>
-									{open && (
-										<DiffPreview
-											client={client}
-											binding={binding}
-											repo={row.name}
-											commit={sha}
-											id={inspector}
-										/>
-									)}
-								</li>
-							);
-						})}
-					</ul>
+									</li>
+								);
+							})}
+						</ul>
+					)}
 				</section>
-			)}
+				<section className={styles.activityList} aria-labelledby={`${id}-pushes`}>
+					<h3 id={`${id}-pushes`}>{t("pushes")}</h3>
+					<FeedNote
+						kind="pushes"
+						state={row.code?.pushes}
+						stale={stale}
+						now={now}
+						count={row.pushes?.rows.length ?? 0}
+						limited={row.pushes?.limited}
+					/>
+					{row.pushes && row.pushes.rows.length > 0 && (
+						<ul>
+							{row.pushes.rows.map(({ id, branch, at, author, count }) => (
+								<li key={id} className={styles.activityRow}>
+									<div>
+										<code>{branch}</code>
+										<small className={styles.itemMeta}>
+											{author && `${author} · `}
+											{t("pushCommitCount", count)}
+										</small>
+									</div>
+									<time title={t("pushedAt", stamp(at))} dateTime={new Date(at).toISOString()}>
+										{age(at)}
+									</time>
+								</li>
+							))}
+						</ul>
+					)}
+				</section>
+			</div>
 			{row.releases && row.releases.length > 0 && (
 				<section className={styles.activityList}>
 					<h3>
@@ -535,6 +576,51 @@ const Repository = memo(function Repository({
 		</section>
 	);
 });
+function FeedNote({
+	kind,
+	state,
+	stale,
+	now,
+	count,
+	limited,
+}: {
+	kind: "commits" | "pushes";
+	state: Feed | undefined;
+	stale: boolean;
+	now: number;
+	count: number;
+	limited?: boolean | undefined;
+}) {
+	const { t } = useMessages(messages);
+	if (!state) return <small>{t("feedWaiting")}</small>;
+	if (state.at !== undefined && (stale || state.status === "failed" || state.at < now - DAY)) {
+		return (
+			<small>
+				{t("feedStale", stamp(state.at))}
+				{count === 0 && ` · ${t("feedStaleEmpty")}`}
+			</small>
+		);
+	}
+	switch (state.status) {
+		case "ready":
+			return limited ? (
+				<small>{t("feedPushLimit")}</small>
+			) : count === 0 ? (
+				<small>{t(kind === "commits" ? "feedNoCommits" : "feedNoPushes")}</small>
+			) : null;
+		case "failed":
+			return <small>{t("feedFailed")}</small>;
+		case "no-code":
+			return <small>{t("feedDisabled")}</small>;
+		case "no-branch":
+			return <small>{t("feedNoBranch")}</small>;
+		case "empty":
+			return <small>{t("feedEmptyRepo")}</small>;
+		case "unavailable":
+			return <small>{t("feedUnavailable")}</small>;
+	}
+}
+
 const hours = Array.from({ length: 24 }, (_, n) => ({ value: String(n), label: `${String(n).padStart(2, "0")}:00` }));
 const fullName = (name: string) => name;
 function owners(repos: readonly string[]) {

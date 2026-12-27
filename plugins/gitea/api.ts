@@ -8,14 +8,17 @@ import { Readable } from "node:stream";
 import { checkServerIdentity, connect as tlsConnect } from "node:tls";
 import {
 	ACTIVITY_LIMIT,
+	type CodeActivity,
 	type Commits,
 	DAY,
 	DETAIL_LIMIT,
 	DIFF_BYTES,
 	DIFF_LINES,
 	type DiffTarget,
+	type Feed,
 	type Item,
 	type ItemDetails,
+	type Pushes,
 	type Releases,
 } from "./contract.ts";
 
@@ -24,6 +27,8 @@ export type Collected = {
 	repo: Repository;
 	items: Item[];
 	commits?: Commits;
+	pushes?: Pushes;
+	code: CodeActivity;
 	releases?: Releases;
 	stars: number | null;
 	partial: boolean;
@@ -63,6 +68,8 @@ export class ApiError extends Error {
 const RECENT = 30 * DAY;
 const DISCOVERY_PAGES = 100;
 const ITEM_PAGES = 20;
+const PUSH_PAGES = 3;
+const PUSH_PAGE_SIZE = 20;
 const LIMIT = 50;
 const MAX_BODY = 2 * 1024 * 1024;
 const PREFIX = "/api/v1";
@@ -581,6 +588,17 @@ export class GiteaApi {
 		}
 	}
 
+	async #codeFeed<T>(run: () => Promise<T>, now: number, signal?: AbortSignal): Promise<{ feed: Feed; value?: T }> {
+		try {
+			return { feed: { status: "ready", at: now }, value: await run() };
+		} catch (error) {
+			if (signal?.aborted) throw new ApiError("failed");
+			// An inaccessible or unsupported endpoint must not retain old code data.
+			const refused = error instanceof ApiError && (error.kind === "denied" || error.kind === "missing");
+			return { feed: { status: refused ? "unavailable" : "failed" } };
+		}
+	}
+
 	async #commits(path: string, branch: string, now: number, signal?: AbortSignal): Promise<Commits> {
 		const query = new URLSearchParams({
 			sha: branch,
@@ -604,6 +622,81 @@ export class GiteaApi {
 			rows.set(sha, { sha, author: login(row.author), title: clip(this.#project(title), 280), at });
 		}
 		return this.#project({ branch, rows: [...rows.values()].sort((a, b) => b.at - a.at) });
+	}
+
+	// Use the repository's event clock. A commit can reach a branch in a push
+	// long after it was authored/committed. Do not infer events from /commits.
+	async #pushes(
+		path: string,
+		name: string,
+		repoId: number | undefined,
+		now: number,
+		signal?: AbortSignal,
+	): Promise<Pushes> {
+		const deadline = AbortSignal.timeout(8_000);
+		const active = signal ? AbortSignal.any([signal, deadline]) : deadline;
+		const rows: Pushes["rows"] = [];
+		const seen = new Set<number>();
+		let ordered = true;
+		let repeated = false;
+		let last = Infinity;
+		const finish = (limited: boolean): Pushes =>
+			this.#project({
+				rows: rows.sort((a, b) => b.at - a.at || b.id - a.id).slice(0, ACTIVITY_LIMIT),
+				limited: limited || repeated || rows.length > ACTIVITY_LIMIT,
+			});
+		for (let page = 1; page <= PUSH_PAGES; page++) {
+			const { data, total } = await this.#send(
+				`${path}/activities/feeds?page=${page}&limit=${PUSH_PAGE_SIZE}`,
+				active,
+			);
+			if (!Array.isArray(data) || data.length > PUSH_PAGE_SIZE) throw new ApiError("invalid");
+			const before = seen.size;
+			for (const raw of data) {
+				const row = object(raw);
+				const id = itemNumber(row.id);
+				const at = timestamp(row.created);
+				if (
+					!sameName(fullName(object(row.repo).full_name), name) ||
+					(repoId !== undefined && row.repo_id !== repoId)
+				)
+					throw new ApiError("invalid");
+				if (at > last) ordered = false;
+				last = at;
+				if (seen.has(id)) {
+					repeated = true;
+					continue;
+				}
+				seen.add(id);
+				if (
+					at < now - DAY ||
+					at > now ||
+					row.op_type !== "commit_repo" ||
+					typeof row.ref_name !== "string" ||
+					!row.ref_name.startsWith("refs/heads/")
+				)
+					continue;
+				// Gitea uses commit_repo for both PushCommits (JSON content) and
+				// CreateRef (empty content). The latter alone is not a recorded push.
+				if (row.content == null || row.content === "") continue;
+				const branch = gitRef(row.ref_name.slice("refs/heads/".length));
+				const payload = object(JSON.parse(text(row.content, MAX_BODY)));
+				const count = nonNegative(payload.Len);
+				if (!branch || count === undefined || !Array.isArray(payload.Commits)) throw new ApiError("invalid");
+				// Never forward the embedded commits, emails, compare URLs or content.
+				rows.push({ id, at, branch, count, author: login(row.act_user) });
+			}
+			if (ordered && last < now - DAY) return finish(false);
+			if (data.length === 0) return finish(total !== undefined && total !== seen.size);
+			if (total === seen.size) return finish(false);
+			if (
+				before === seen.size ||
+				(total !== undefined && total < seen.size) ||
+				(ordered && rows.length >= ACTIVITY_LIMIT)
+			)
+				return finish(true);
+		}
+		return finish(true);
 	}
 
 	async #releases(path: string, now: number, signal?: AbortSignal): Promise<Releases> {
@@ -679,12 +772,20 @@ export class GiteaApi {
 			}
 		}
 		const branch = gitRef(row.default_branch);
-		const commits =
-			row.empty !== true && row.has_code !== false && branch
-				? await this.#optional(() => this.#commits(path, branch, now, signal), signal)
-				: undefined;
+		const commitFeed: { feed: Feed; value?: Commits } =
+			row.has_code === false
+				? { feed: { status: "no-code" } }
+				: row.empty === true
+					? { feed: { status: "empty" } }
+					: branch
+						? await this.#codeFeed(() => this.#commits(path, branch, now, signal), now, signal)
+						: { feed: { status: "no-branch" } };
 		const releases =
 			row.has_releases === true ? await this.#optional(() => this.#releases(path, now, signal), signal) : undefined;
+		const pushFeed: { feed: Feed; value?: Pushes } =
+			row.has_code === false
+				? { feed: { status: "no-code" } }
+				: await this.#codeFeed(() => this.#pushes(path, canonical, nonNegative(row.id), now, signal), now, signal);
 		const checked = this.#project({
 			repo,
 			items: [...items.values()].sort((a, b) => b.updated - a.updated || b.number - a.number),
@@ -695,7 +796,9 @@ export class GiteaApi {
 		return {
 			...checked,
 			items: checked.items.map((item) => ({ ...item, title: clip(item.title, 280) })),
-			...(commits && { commits }),
+			code: { commits: commitFeed.feed, pushes: pushFeed.feed },
+			...(commitFeed.value && { commits: commitFeed.value }),
+			...(pushFeed.value && { pushes: pushFeed.value }),
 			...(releases && { releases }),
 		};
 	}
