@@ -1,4 +1,3 @@
-import { MicIcon } from "@earendil-works/elanor-icons-react/mic";
 import { Composer, type ComposerChip, type ComposerValue, IconButton, Tooltip } from "@earendil-works/elanor-react";
 import { useMessages } from "@earendil-works/pi-roam/v1/web";
 import { usePaneShown } from "@earendil-works/pi-roam/v1/web/layout";
@@ -13,6 +12,26 @@ export function DictationButton({ where, insert, focus }: ComposerButtonProps) {
 	// The new-session composer has no session/conversation binding yet.
 	if (where.session === undefined || where.conversation === undefined) return null;
 	return <BoundButton key={JSON.stringify([where.session, where.conversation])} insert={insert} focus={focus} />;
+}
+
+// The host's public icon set does not include a microphone. The button sizes and colours this glyph.
+function MicIcon() {
+	return (
+		<svg
+			aria-hidden="true"
+			focusable="false"
+			viewBox="0 0 20 20"
+			width="20"
+			height="20"
+			fill="none"
+			stroke="currentColor"
+			strokeWidth="1.5"
+			strokeLinecap="round"
+		>
+			<rect x="7.5" y="2.5" width="5" height="9.5" rx="2.5" />
+			<path d="M5 9.5v.5a5 5 0 0 0 10 0v-.5M10 15v2.5m-2.5 0h5" />
+		</svg>
+	);
 }
 
 const identity = (value: ComposerValue<ComposerChip>) => value;
