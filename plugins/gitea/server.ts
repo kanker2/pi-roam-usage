@@ -1,8 +1,16 @@
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT, contribute, defineFacet, reportError } from "@earendil-works/pi-roam/v1";
 import { admitOwner, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
+import { Preferences } from "@earendil-works/pi-roam/v1/server/preferences";
 import { Secrets } from "@earendil-works/pi-roam/v1/server/secrets";
-import { type Snapshot, Tracker } from "./contract.ts";
+import {
+	GiteaCommitsPreference,
+	GiteaIssuesPreference,
+	GiteaPullsPreference,
+	GiteaStarsPreference,
+	type Snapshot,
+	Tracker,
+} from "./contract.ts";
 import { giteaPlugin } from "./plugin.ts";
 import { Store, type Vault } from "./store.ts";
 
@@ -12,7 +20,13 @@ function stopped(signal?: AbortSignal) {
 		else signal?.addEventListener("abort", () => resolve(), { once: true });
 	});
 }
-export default defineFacet((host) => {
+export default defineFacet((host, self) => {
+	self.contribute(Preferences, [
+		GiteaStarsPreference,
+		GiteaIssuesPreference,
+		GiteaPullsPreference,
+		GiteaCommitsPreference,
+	]);
 	const vaultFor = (secrets: import("@earendil-works/pi-roam/v1").Reference<typeof Secrets>): Vault => ({
 		seal: (value) => secrets.seal({ value }, BACKGROUND_CONTEXT),
 		unseal: (sealed) => secrets.unseal({ sealed }, BACKGROUND_CONTEXT),

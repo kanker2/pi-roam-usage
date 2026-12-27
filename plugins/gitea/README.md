@@ -25,11 +25,22 @@ Use **Refresh now** to check tracked repositories immediately or set **Refresh h
 
 A refresh reads at most 20 pages of issues and pull requests per repository for the previous 30 days. The recent list keeps up to 300 items per repository; a notice identifies a clipped list.
 
+## Choose what the pane shows
+
+To choose which charts and activity appear, use the gear in the tracker toolbar (**Gitea Tracker preferences**). **Activity display** is the first section. You can also reach it from **Your preferences → Gitea Tracker**. All four options start on:
+
+- **Stars** shows the 30-day star series where the tracker has observations.
+- **Issues** shows recent issue rows and their header count, and the 30-day series of issues opened.
+- **Pull requests** shows recent PR rows and their header count, and the 30-day series of PRs opened.
+- **Commits** shows the sampled default-branch commit feed and its status. The sample has no 30-day commit total.
+
+Changes apply to open panes and Pi saves them as personal preferences. Turning every option off still shows branch pushes, releases and repository actions where available. These options leave the shared connection, token, repository selection and refresh schedule unchanged.
+
 ## Inspect an issue or change
 
 Choose **Details** on an issue or pull request. The pane reads its description and up to 12 conversation comments. For a pull request it also shows base, head and merge base when available, total changes reported by Gitea, and the first page of reviews and changed filenames, with up to 12 entries each. File rows show status and line counts where available. Descriptions and comments appear as plain text with long entries shortened.
 
-Choose **View diff** on a commit or in pull request details to read the current unified diff. The pane requests text only, up to 128 KiB and 2,000 lines. Follow the item title or commit link for the full view on Gitea. Details and diffs load on demand and are not written to the tracker cache. Only Pi owners can read them.
+Choose **View diff** on a commit or in pull request details to read the current unified diff. The pane uses the old and new filenames to colour supported source languages on each side. Other files stay plain, and `+` and `-` identify changes in either view. Focus the patch to scroll it with the keyboard. The pane requests text only, up to 128 KiB and 2,000 lines. Follow the item title or commit link for the full view on Gitea. Details and diffs load on demand and are not written to the tracker cache. Only Pi owners can read them.
 
 [![Pull request details with base and head, changed file totals, a unified diff, comments and reviews.](https://rcarmo.github.io/pi-roam-plugins/assets/screenshots/gitea-details.png)](https://rcarmo.github.io/pi-roam-plugins/assets/screenshots/gitea-details.png)
 

@@ -4,16 +4,22 @@ import { SparklineInspector } from "../../shared/sparkline/inspector.tsx";
 import { sparklinePath } from "../../shared/sparkline/path.ts";
 import { Sparkline } from "../../shared/sparkline/sparkline.tsx";
 import type { Repo } from "./contract.ts";
+import type { ActivityDisplay } from "./display.tsx";
 import { messages } from "./messages.ts";
 import styles from "./tracker.module.css";
 
 const width = 160;
 const height = 24;
 const format = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
-export const History = memo(function History({ name, days }: Pick<Repo, "name" | "days">) {
+export const History = memo(function History({
+	name,
+	days,
+	display,
+}: Pick<Repo, "name" | "days"> & { display: ActivityDisplay }) {
 	const { t } = useMessages(messages);
 	const times = days.map((day) => day.day);
-	const metrics = ["stars", "issues", "pulls"] as const;
+	const metrics = (["stars", "issues", "pulls"] as const).filter((key) => display[key]);
+	if (!metrics.length) return null;
 	const available = metrics.filter((key) =>
 		days.some((day) => day[key] !== null && (key !== "stars" || day.observed)),
 	);

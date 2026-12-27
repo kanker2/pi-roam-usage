@@ -16,6 +16,13 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { giteaPlugin } from "./plugin.ts";
 
+const displayPreference = (key: string) =>
+	giteaPlugin.preference<boolean>(`show-${key}`, { version: 1, schema: bool(), default: true });
+export const GiteaStarsPreference = displayPreference("stars");
+export const GiteaIssuesPreference = displayPreference("issues");
+export const GiteaPullsPreference = displayPreference("pull-requests");
+export const GiteaCommitsPreference = displayPreference("commits");
+
 export const DAY = 86_400_000;
 export const LIMIT = 30;
 const hour = int({ min: 0, max: 23 });
