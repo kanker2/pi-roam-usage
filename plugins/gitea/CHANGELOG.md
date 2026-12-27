@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.2.4] - 2026-12-27
+
+- Fix the tracker pane failing to build when loading the commit diff icon.
+
 ## [0.2.3] - 2026-12-27
 
 - Keep wrapped commit messages aligned beside their hashes and use an icon for the commit diff action.
