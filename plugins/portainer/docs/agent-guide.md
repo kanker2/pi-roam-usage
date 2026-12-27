@@ -25,3 +25,7 @@ To refresh images for an existing stack, `stack.pull_and_update` uses the origin
 People with Edit can test a saved LAN connection in Settings. Draft tests only dial public addresses. After a credential or guardrail change, inspect the service before retrying: it may already have acted on a dispatched request.
 
 A person can share resource cards from the standalone dashboard or session pane using **Send to Agent**. The standalone dashboard asks for a session and conversation; the session pane uses its own conversation. The person reviews the reference before sending.
+
+## Native container access
+
+The [container Machine provider](container-machines.md) is under a release hold. Portainer endpoint Use, `container.exec` and raw proxy requests cannot enroll a Machine or grant native Work. Enrollment requires a person with Edit on the source and Make in the destination to review a dedicated target. There is no Code Mode enrollment, transport, or override tool. Do not retry an unsupported upgrade with a different route, an insecure connection or a console.

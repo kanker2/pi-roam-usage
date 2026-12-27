@@ -62,6 +62,8 @@ import {
 } from "./contract.ts";
 import { PortainerPane, portainerPaneRoute } from "./contract.web.ts";
 import { PortainerIcon } from "./icon.tsx";
+import { ContainerMachineMake } from "./machine.web.tsx";
+import { ContainerMachine, PORTAINER_MACHINE_RELEASED } from "./machine-contract.ts";
 import { messages } from "./messages.ts";
 import { portainerPlugin } from "./plugin.ts";
 import {
@@ -156,6 +158,14 @@ export default defineFacet((host, self) => {
 		settings: { component: PortainerEndpointSettings, read: SUMMARY_READ },
 		status: { component: PortainerEndpointStatus, read: SUMMARY_READ },
 	});
+
+	if (PORTAINER_MACHINE_RELEASED)
+		thingPage(self, ContainerMachine, {
+			title: messages.message("machineTitle"),
+			icon: PortainerIcon,
+			views: [],
+			make: { component: ContainerMachineMake },
+		});
 
 	let setMenuVisible: ((inMenu: boolean) => void) | undefined;
 	contribute(host, portainerPlugin.id("session-parts"), (contribSelf) => {

@@ -53,6 +53,8 @@ import {
 	PortainerWorkflowNameSchema,
 	PortainerWorkflowResultSchema,
 } from "./contract.ts";
+import { contributeContainerMachineEnvs } from "./machine.worker.ts";
+import { ContainerMachine, PORTAINER_MACHINE_RELEASED } from "./machine-contract.ts";
 import { PortainerPaneCloseRequests, servePortainerPaneClose } from "./pane-close.worker.ts";
 import { portainerPlugin } from "./plugin.ts";
 
@@ -221,6 +223,10 @@ async function resolveTargetEndpointId(
 
 export default defineFacet((host, self) => {
 	servePortainerPaneClose(host);
+	if (PORTAINER_MACHINE_RELEASED && process.platform === "linux") {
+		thingHarness(self, ContainerMachine);
+		contributeContainerMachineEnvs(host);
+	}
 	thingHarness(self, EndpointKind);
 
 	thingTools(self, EndpointKind, {

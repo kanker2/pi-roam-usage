@@ -9,6 +9,7 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import {
 	allow,
+	awaitWithContext,
 	BACKGROUND_CONTEXT,
 	bool,
 	type Context,
@@ -63,6 +64,9 @@ import {
 	PortainerPanePreference,
 	type SetPortainerConnection,
 } from "./contract.ts";
+import { serveContainerMachines } from "./machine.server.ts";
+import { PORTAINER_MACHINE_RELEASED } from "./machine-contract.ts";
+import { refused } from "./machine-policy.ts";
 import { portainerPlugin } from "./plugin.ts";
 import { PortainerSecretStaging } from "./staging.ts";
 
@@ -220,6 +224,53 @@ export default defineFacet((host, self) => {
 		putSecretWithRetry,
 	);
 
+	const machines =
+		PORTAINER_MACHINE_RELEASED && process.platform === "linux"
+			? serveContainerMachines(host, async (source, ctx, context, run, publish) => {
+					const store = await awaitWithContext(ctx.get(EndpointRecord["~owner"].Store, {}), context);
+					const read = async () =>
+						(await store.values.get(source, context))?.value as StoredEndpointRecord | undefined;
+					const secrets = await awaitWithContext(ctx.get(Secrets, {}), context);
+					return gate.run(
+						source,
+						context.abortSignal,
+						async () => {
+							const saved = await read();
+							if (
+								!saved?.connectionRevision ||
+								saved.secretToken === null ||
+								saved.readOnly ||
+								!saved.allowDestructive ||
+								saved.allowInsecureTls
+							)
+								throw refused("the saved source is ineligible");
+							return saved;
+						},
+						read,
+						(saved, guard) =>
+							withSecret(
+								secrets,
+								{ thing: source, token: saved.secretToken! },
+								(bytes) =>
+									run(
+										{
+											baseUrl: saved.baseUrl,
+											apiKey: new TextDecoder().decode(bytes),
+											allowInsecureTls: saved.allowInsecureTls,
+											readOnly: saved.readOnly,
+											allowDestructive: saved.allowDestructive,
+											dispatch: guard.dispatch,
+										},
+										saved.connectionRevision!,
+										guard.signal,
+									),
+								withAbortSignal(guard.signal, context),
+							),
+						publish,
+					);
+				})
+			: undefined;
+
 	const clearOverviewCacheForThing = (thing: EndpointId) => {
 		const prefix = `${thing}:`;
 		for (const key of [...overviewCache.keys()]) {
@@ -341,6 +392,7 @@ export default defineFacet((host, self) => {
 			await EndpointRecord.start(thing, initial, ctx);
 		},
 		deleted: async (thing, ctx) => {
+			machines?.invalidateSource(thing);
 			gate.invalidate(thing);
 			clearOverviewCacheForThing(thing);
 			await gate.edit(thing, ctx.abortSignal, async () => {
@@ -358,6 +410,7 @@ export default defineFacet((host, self) => {
 			const readCurrent = async (ctx: Context) =>
 				(await store.values.get(thing, ctx))?.value as StoredEndpointRecord | undefined;
 			const invalidate = () => {
+				machines?.invalidateSource(thing);
 				clearOverviewCacheForThing(thing);
 				gate.invalidate(thing);
 			};

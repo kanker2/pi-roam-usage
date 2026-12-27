@@ -1,0 +1,25 @@
+# Portainer container Machines
+
+Native container Machines are under a release hold. Enabling Portainer still adds only the existing endpoint and dashboard features. There is no setting or agent tool for turning on the Machine provider.
+
+## Candidate deployment
+
+The provider is for a dedicated, prepared Linux container on a direct Docker environment (Portainer type 1, `tcp://`). Pi Roam must verify Portainer’s HTTPS certificate. Portainer must verify the Docker server certificate and have its own client certificate and key for that environment. Use a Docker backend that requires the client certificate, and a Portainer-to-Docker connection pinned to HTTP/1.1. The enrollment form asks the person to confirm that last check separately; metadata cannot prove what protocol an exec upgrade will negotiate.
+
+Default direct mTLS from Portainer CE 2.45.6 to Docker Engine 29.10.2 negotiated HTTP/2 in the real-Engine fixture. Docker exec-create succeeded, but the attempted `Upgrade: tcp` returned HTTP 502. A separate disposable test pinned Portainer’s outbound client to HTTP/1.1 and passed binary transport and process-reaping checks with the same verified mTLS. That test does not enable this provider or establish support for existing endpoints. The provider does not change TLS, choose another route, retry the start or fall back to a console. Unix sockets, Portainer Agent and Edge, Kubernetes, Windows containers, proxies that cannot forward the fixed binary upgrade, and any TLS-verification bypass are out of scope.
+
+Prepare the container out of band. Install the upstream Linux `pi-env` executable at `/usr/local/libexec/pi-env` and keep it and its parent directories root-owned and non-writable by the execution account. Use a dedicated numeric non-root UID and GID (`UID:GID`). Provide a writable home and Pi data directory inside the container, without sharing host files or credentials. Set `dev.pi-roam.workload` to a unique lowercase UUID. Use Docker’s `none` network, default security profiles with `no-new-privileges`, and drop all capabilities. No extra mounts, published ports, devices, added group or capability privileges, or shared host namespaces are supported. Keep the system-owned binary and image under operator control: inspecting container metadata does not attest the binary or its storage.
+
+## Review and access
+
+If the provider is released, make **Portainer container Machine** in the destination workspace’s **Settings → Things**. Select a saved source on which you have **Edit**. Its **Read-only mode** must be off and **Allow destructive workflows** on. Use the Docker environment number and full 64-character container ID shown by Portainer’s container inspection. Check the HTTP/1.1 confirmation, select **Review container**, and check the returned instance, engine, workload, image and execution user before making the Thing. Review is read-only and expires after two minutes. Make checks the exact target again and consumes the review. Nobody can enroll by name, ID prefix or through a workflow.
+
+The Machine is separate from the source endpoint. Endpoint **Use** grants no Machine access. Machine **Read** lets people see it and use native place-scoped Files reads; those reads can start the fixed daemon. Machine **Use** grants hands-on access and location selection through Pi Roam. Machine **Work** grants the session’s agents execution through Pi Roam at the workspace where they have that tick. Native inheritance applies. The Machine itself must stay in the workspace where it was reviewed, and the source must remain visible there from its original parent. The source key stays in Pi’s vault and is used only by the server. An admitted same-device Linux worker gets a private, expiring, single-use local stream to the fixed, non-TTY exec. It receives no Portainer API key or arbitrary API route.
+
+This path supports native Files, session folders and worker execution via `pi-env`. It offers no kept terminals, remote HTTP, or standalone MCP process attachment. It does not install software, create or restart containers, add a host to Portainer, or provide a general container console.
+
+## Revocation
+
+Remove the Machine to revoke the enrollment. Changing the source key, URL, TLS or guardrails retires its streams and invalidates the enrollment, even if a setting is changed back. A worker losing **Work** loses its stream. The provider also retires streams when the reviewed placement becomes unavailable, on reload, and when inspection finds the Portainer instance, Docker engine or container identity changed. Restarting or replacing the container requires a fresh review and a new Machine. An inaccessible or changed source or target cannot be used even if a record survives a concurrent change during Make.
+
+The provider limits simultaneous starts, time to connect and stream buffering. Each stream has a 30-minute upper lifetime. It closes the transport on revocation; stopping the remote exec after a disconnect depends on Docker and `pi-env`. Before deployment, verify real process reaping on the intended topology and grant access only to a disposable execution workload.

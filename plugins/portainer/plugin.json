@@ -9,6 +9,7 @@
 		"pi.chrome",
 		"pi.coding",
 		"pi.commands",
+		"pi.environments",
 		"pi.harness",
 		"pi.preferences",
 		"pi.secrets",

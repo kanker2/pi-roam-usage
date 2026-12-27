@@ -56,6 +56,10 @@ Use `capabilities` to browse 42 workflows by family (`container`, `endpoint`, `i
 
 For other operations, see `request_help`. Use `request` for raw `/api` or Docker Engine proxy calls, individually or in sequential batches. Batch retries apply only to `GET` requests, and batches are bounded overall (32 MiB of retained response bodies, five minutes overall, at most 30 seconds per retry wait, and per-request query and body limits).
 
+## Native container execution
+
+[Portainer container Machines](docs/container-machines.md) are under a release hold. An endpoint Thing or a container inspection does not grant access through Pi Roam’s Machine picker.
+
 ## Where the API key goes
 
 The browser sends the key to Pi Roam when you enter it. The server stores it in the active vault, checks the workflow rules and authenticates requests to Portainer. It clears the temporary key buffer after each operation. Dashboard reads and session tools never receive the stored key.
