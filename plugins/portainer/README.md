@@ -58,7 +58,7 @@ For other operations, see `request_help`. Use `request` for raw `/api` or Docker
 
 ## Native container execution
 
-[Enrol a dedicated Linux container as a Machine](docs/container-machines.md) to use it with Pi Roam Files and agent execution. This requires a separate Portainer deployment pinned to HTTP/1.1 for verified direct Docker connections. An endpoint Thing or a container inspection alone grants no native Machine access.
+[Enrol a dedicated Linux container as a Machine](https://github.com/rcarmo/pi-roam-plugins/blob/main/plugins/portainer/docs/container-machines.md) to use it with Pi Roam Files and agent execution. This requires a separate Portainer deployment pinned to HTTP/1.1 for verified direct Docker connections. An endpoint Thing or a container inspection alone grants no native Machine access.
 
 ## Where the API key goes
 
