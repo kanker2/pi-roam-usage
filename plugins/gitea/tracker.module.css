@@ -8,6 +8,14 @@
 	--rule: 1px solid var(--semantic-color-border-secondary);
 }
 .view {
+	--type-primary: var(--semantic-typography-ui-primary-font-size, 1rem);
+	--type-secondary: var(--semantic-typography-ui-secondary-font-size, 0.875rem);
+	--type-tertiary: var(--semantic-typography-ui-tertiary-font-size, 0.75rem);
+	--leading-secondary: var(--semantic-typography-ui-secondary-line-height, 1.43);
+	--leading-tertiary: var(--semantic-typography-ui-tertiary-line-height, 1.33);
+	--emphasis: var(--semantic-font-weight-ui-emphasis, 600);
+	--selected: var(--semantic-font-weight-ui-selected, 500);
+	--row-space: var(--semantic-dimension-space-gap-x-small, 4px);
 	flex: 1 1 0;
 	min-block-size: 0;
 	overflow: auto;
@@ -24,11 +32,17 @@
 	font-size: 0.875rem;
 }
 .bar > span,
-.bar > output,
-.view small,
-.view time,
-.charts {
+.bar > output {
 	color: var(--semantic-color-text-secondary);
+}
+.bar > strong {
+	font-size: var(--type-secondary);
+	font-weight: var(--emphasis);
+}
+.view .bar > span,
+.view .bar > output {
+	font-size: var(--type-tertiary);
+	line-height: var(--leading-tertiary);
 }
 .bar > span {
 	flex: 1;
@@ -65,8 +79,10 @@
 }
 .heading h2 {
 	margin: 0 auto 0 0;
-	font-weight: 600;
-	font-size: inherit;
+	min-inline-size: 0;
+	font-weight: var(--emphasis);
+	font-size: var(--type-primary);
+	line-height: var(--semantic-typography-ui-primary-line-height, 1.5);
 }
 .view a {
 	color: inherit;
@@ -85,14 +101,26 @@
 	padding: 0;
 }
 .itemTitle {
-	font-weight: 500;
+	font-weight: var(--selected);
 }
 .itemMeta {
 	display: block;
 }
-.view small,
-.rowAge {
-	font-size: 0.875rem;
+.heading small,
+.group > small,
+.activityList > small,
+.itemNumber,
+.itemMeta,
+.rowAge,
+.revision,
+.detailSection h4,
+.detailSection small,
+.refs dt,
+.refs code,
+.charts {
+	color: var(--semantic-color-text-secondary);
+	font-size: var(--type-tertiary);
+	line-height: var(--leading-tertiary);
 }
 .charts {
 	--sparkline-height: 24px;
@@ -101,20 +129,22 @@
 	grid-template-columns: auto auto minmax(0, 20rem);
 	justify-content: start;
 	align-items: center;
-	gap: calc(2 * var(--gap));
-	font-size: 0.875rem;
+	gap: var(--row-space) calc(2 * var(--gap));
+}
+.charts > small {
+	font-size: inherit;
 }
 .reading {
 	grid-column: 2;
 	gap: 4px;
 }
 .reading strong {
-	font-weight: 500;
+	font-weight: var(--selected);
 	color: var(--semantic-color-text-primary);
 }
 @container (width < 38rem) {
 	.charts {
-		gap: var(--gap);
+		column-gap: var(--gap);
 	}
 	.reading {
 		justify-content: space-between;
@@ -178,43 +208,63 @@
 	white-space: pre-wrap;
 }
 
+.activityList h3 {
+	margin: 0;
+	font-weight: var(--emphasis);
+}
 .activityList h3,
+.rowText,
+.detailList,
+.prose,
+.refs {
+	font-size: var(--type-secondary);
+	line-height: var(--leading-secondary);
+}
 .detailSection h4 {
 	margin: 0;
-	font-size: inherit;
-	font-weight: 600;
+	font-weight: var(--selected);
 }
 .activityList {
 	display: grid;
 	align-content: start;
-	gap: calc(var(--gap) * 0.5);
+	gap: var(--row-space);
 }
 .activityRow {
 	display: grid;
-	grid-template-columns: minmax(0, 1fr) auto minmax(3ch, max-content);
+	grid-template-areas: "text controls age";
+	grid-template-columns: minmax(0, 1fr) auto max-content;
 	align-items: baseline;
 	column-gap: var(--gap);
-	line-height: 1.45;
-	padding-block: var(--gap);
-	border-block-start: var(--rule);
+	padding-block: var(--row-space);
 }
-.activityRow > :first-child {
+.workRow {
+	grid-template-areas: "number text controls age";
+	grid-template-columns: max-content minmax(0, 1fr) auto max-content;
+}
+.itemNumber {
+	grid-area: number;
+	inline-size: clamp(4em, 18cqi, 6.5em);
+}
+.rowText {
+	grid-area: text;
 	min-inline-size: 0;
-	grid-column: 1;
+}
+.revision {
+	font-weight: normal;
 }
 .rowControls {
 	display: flex;
 	align-items: center;
 	flex-wrap: wrap;
-	gap: calc(var(--gap) * 0.5);
-	grid-column: 2;
+	gap: var(--row-space);
+	grid-area: controls;
 }
 .rowControls:empty {
 	display: none;
 }
 .rowAge {
-	grid-column: 3;
-	grid-row: 1;
+	grid-area: age;
+	min-inline-size: 3em;
 	text-align: end;
 	white-space: nowrap;
 }
@@ -228,10 +278,6 @@
 }
 .file > code {
 	min-inline-size: 0;
-}
-.activityList code,
-.refs code {
-	color: var(--semantic-color-text-secondary);
 }
 .inspector {
 	display: grid;
@@ -247,7 +293,10 @@
 	min-inline-size: 0;
 }
 .view code {
-	font-family: var(--semantic-font-family-mono, ui-monospace, monospace);
+	font-family: var(
+		--semantic-typography-code-primary-font-family,
+		var(--semantic-font-family-mono, ui-monospace, monospace)
+	);
 }
 .detailList li:not(.file) + li {
 	margin-block-start: calc(var(--gap) * 0.5);
@@ -262,9 +311,6 @@
 	grid-template-columns: auto minmax(0, 1fr);
 	gap: 0 var(--gap);
 	margin: 0;
-}
-.refs dt {
-	color: var(--semantic-color-text-secondary);
 }
 .refs dd {
 	margin: 0;
@@ -331,15 +377,19 @@
 }
 @container (width < 31rem) {
 	.activityRow {
-		grid-template-columns: minmax(0, 1fr) minmax(3ch, max-content);
-		row-gap: calc(var(--gap) * 0.5);
+		grid-template-areas:
+			"text age"
+			"controls controls";
+		grid-template-columns: minmax(0, 1fr) max-content;
 	}
-	.rowAge {
-		grid-column: 2;
+	.workRow {
+		grid-template-areas:
+			"number text age"
+			". controls controls";
+		grid-template-columns: max-content minmax(0, 1fr) max-content;
 	}
 	.rowControls {
-		grid-column: 1 / -1;
-		grid-row: 2;
+		margin-block-start: var(--row-space);
 	}
 	.file {
 		grid-template-columns: minmax(0, 1fr);

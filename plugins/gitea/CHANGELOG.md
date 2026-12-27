@@ -3,8 +3,8 @@
 ## [0.2.2] - 2026-12-27
 
 - Highlight source syntax in read-only diffs by old and new file, with explicit change signs and plain text for unsupported languages.
-- Give activity rows, controls and changed filenames room to wrap in narrow panes.
-- Add personal display preferences for stars, issues, pull requests and the default-branch commit feed. Branch pushes and shared tracking stay unchanged.
+- Use smaller type, aligned issue and PR numbers, and compact activity lists. Titles and changed filenames wrap in narrow panes.
+- Open **Activity display** from the tracker’s preferences gear to choose stars, issues, pull requests and the default-branch commit feed. Branch pushes and shared tracking stay unchanged.
 
 ## [0.2.1] - 2026-12-27
 

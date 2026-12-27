@@ -235,7 +235,7 @@ export function Dashboard({ client, state, target }: Props & { target?: SendTarg
 				</IconButton>
 				<IconButton
 					aria-label={t("settings")}
-					title={t("settings")}
+					title={t("settingsTooltip")}
 					onClick={() => openModalRoute(MeModalRoute, ["gitea"])}
 				>
 					<SettingsIcon />
@@ -376,13 +376,16 @@ const Repository = memo(function Repository({
 							.join(" · ");
 						return (
 							<li key={key}>
-								<div className={styles.activityRow}>
-									<div>
+								<div className={`${styles.activityRow} ${styles.workRow}`}>
+									<small className={styles.itemNumber} id={`${inspector}-number`}>
+										{kind} #{item.number}
+									</small>
+									<div className={styles.rowText}>
 										{url ? (
 											<a
 												className={styles.itemTitle}
 												href={url}
-												aria-describedby={`${inspector}-meta`}
+												aria-describedby={`${inspector}-number${metadata ? ` ${inspector}-meta` : ""}`}
 												rel="noreferrer"
 												target="_blank"
 											>
@@ -391,15 +394,11 @@ const Repository = memo(function Repository({
 										) : (
 											<span className={styles.itemTitle}>{item.title}</span>
 										)}
-										<small className={styles.itemMeta} id={`${inspector}-meta`}>
-											{kind} #{item.number}
-											{metadata && (
-												<>
-													{" "}
-													· <span>{metadata}</span>
-												</>
-											)}
-										</small>
+										{metadata && (
+											<small className={styles.itemMeta} id={`${inspector}-meta`}>
+												{metadata}
+											</small>
+										)}
 									</div>
 									<div className={styles.rowControls}>
 										{url && canRead && (
@@ -492,18 +491,21 @@ const Repository = memo(function Repository({
 										repoUrl && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha)
 											? `${repoUrl}/commit/${sha}`
 											: null;
+									const label = (
+										<>
+											<code className={styles.revision}>{short}</code> {title || t("unnamedCommit")}
+										</>
+									);
 									return (
 										<li key={sha}>
 											<div className={styles.activityRow}>
-												<div>
+												<div className={styles.rowText}>
 													{link ? (
-														<a href={link} rel="noreferrer" target="_blank">
-															<code>{short}</code> {title || t("unnamedCommit")}
+														<a className={styles.itemTitle} href={link} rel="noreferrer" target="_blank">
+															{label}
 														</a>
 													) : (
-														<>
-															{short} {title || t("unnamedCommit")}
-														</>
+														<span className={styles.itemTitle}>{label}</span>
 													)}
 													{author && <small className={styles.itemMeta}>{author}</small>}
 												</div>
@@ -560,8 +562,8 @@ const Repository = memo(function Repository({
 						<ul>
 							{row.pushes.rows.map(({ id, branch, at, author, count }) => (
 								<li key={id} className={styles.activityRow}>
-									<div>
-										<code>{branch}</code>
+									<div className={styles.rowText}>
+										<code className={styles.itemTitle}>{branch}</code>
 										<small className={styles.itemMeta}>
 											{author && `${author} · `}
 											{t("pushCommitCount", count)}
@@ -594,9 +596,14 @@ const Repository = memo(function Repository({
 					<ul>
 						{row.releases.map(({ id, tag, title, at }) => (
 							<li className={styles.activityRow} key={id}>
-								<span>
-									<code>{tag}</code>
-									{title && title !== tag && <> · {title}</>}
+								<span className={styles.rowText}>
+									<code className={styles.revision}>{tag}</code>
+									{title && title !== tag && (
+										<>
+											{" · "}
+											<span className={styles.itemTitle}>{title}</span>
+										</>
+									)}
 								</span>
 								<time className={styles.rowAge} dateTime={new Date(at).toISOString()}>
 									{age(at)}

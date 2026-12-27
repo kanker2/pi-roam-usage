@@ -701,27 +701,58 @@ it("ignores late detail and diff results after changing items or losing reposito
 	}
 });
 
-it("renders the synthetic tracker screenshot with the new controls and real chart series", async (test) => {
+it("aligns activity at 720px and on a phone in both schemes", async (test) => {
 	const { screen, behavior, user } = await mount(test, { shot: true });
-	await screen.findByText("Published releases");
-	await screen.findByText("feature/retry");
-	for (const viewport of [
-		{ ...DESKTOP, width: 720, height: 910 },
-		{ ...PHONE, height: 1180 },
-	]) {
+	const gear = await screen.findByRole("button", { name: "Gitea Tracker preferences" });
+	assert.equal(gear.getAttribute("title"), "Gitea Tracker preferences — charts and activity display");
+	const repository = screen.getByRole("region", { name: "team/public" });
+	const row = within(repository);
+	const privateRepo = screen.getByRole("region", { name: "team/private" });
+	const title = row.getByRole("link", { name: longTitle, description: "PR #7 Merged · 4 comments · New" });
+	const issue = row.getByRole("link", { name: "Clarify when a scheduled refresh is paused" });
+	const details = row.getByRole("button", { name: "Details: team/public · PR #7" });
+	const sendAction = await row.findByRole("button", { name: share });
+	const repoHeading = row.getByRole("heading", { level: 2 });
+	const commits = within(privateRepo).getByRole("heading", { level: 3, name: "Commits on main" });
+	const pushes = within(privateRepo).getByRole("heading", { level: 3, name: "Branch pushes" });
+	const privateTitle = within(privateRepo).getByRole("link", {
+		name: "Keep refresh state on resize",
+		description: "PR #7 Draft · 0 comments · New",
+	});
+	assert.equal(Boolean(within(privateRepo).queryByRole("button", { name: /^Send to Agent:/ })), false);
+	const meta = row.getByText("Merged · 4 comments · New");
+	const number = row.getByText("PR #7");
+	const ageOf = (link: HTMLElement) => link.closest("li")!.querySelector("time")!;
+	const fontSize = (node: HTMLElement) => Number.parseFloat(getComputedStyle(node).fontSize);
+	const noOverflow = (node: HTMLElement) => assert.ok(node.scrollWidth <= node.clientWidth + 1);
+	const wide = { ...DESKTOP, width: 720, height: 780 };
+	const phone = { ...PHONE, height: 1080 };
+	for (const viewport of [wide, phone]) {
 		for (const scheme of ["light", "dark"] as const) {
 			await behavior.setViewport(viewport, scheme);
+			assert.ok(fontSize(repoHeading) > fontSize(commits));
+			assert.equal(fontSize(commits), fontSize(title));
+			assert.ok(fontSize(title) > fontSize(meta));
+			assert.equal(fontSize(meta), fontSize(ageOf(title)));
+			assert.ok(number.getBoundingClientRect().right <= title.getBoundingClientRect().left);
+			assert.ok(meta.getBoundingClientRect().top >= title.getBoundingClientRect().bottom);
+			assert.equal(title.getBoundingClientRect().left, issue.getBoundingClientRect().left);
+			assert.equal(ageOf(title).getBoundingClientRect().right, ageOf(issue).getBoundingClientRect().right);
+			assert.ok(ageOf(privateTitle).getBoundingClientRect().right <= privateRepo.getBoundingClientRect().right);
+			assert.ok(title.getClientRects().length > 1);
+			if (viewport.phone) {
+				assert.ok(details.getBoundingClientRect().top >= meta.getBoundingClientRect().bottom);
+				assert.ok(pushes.getBoundingClientRect().top > commits.getBoundingClientRect().bottom);
+			} else {
+				assert.ok(details.getBoundingClientRect().left >= title.getBoundingClientRect().right);
+				assert.equal(commits.getBoundingClientRect().top, pushes.getBoundingClientRect().top);
+			}
+			noOverflow(repository);
+			noOverflow(privateRepo);
 			await saveSnapshot("pane", viewport.width, scheme);
 		}
 	}
-	const repository = screen.getByRole("region", { name: "team/public" });
-	const row = within(repository);
-	const title = row.getByRole("link", { name: longTitle });
-	const details = row.getByRole("button", { name: "Details: team/public · PR #7" });
-	const sendAction = row.getByRole("button", { name: share });
-	// On narrow panes the title has its own row; both actions remain in tab order.
-	assert.ok(details.getBoundingClientRect().top >= title.getBoundingClientRect().bottom);
-	assert.ok(repository.scrollWidth <= repository.clientWidth + 1);
+	// Opening and cancelling the preview by keyboard returns focus to the same action.
 	title.focus();
 	await user.tab();
 	assert.ok(document.activeElement === details);
@@ -732,14 +763,29 @@ it("renders the synthetic tracker screenshot with the new controls and real char
 	await user.keyboard("{Escape}");
 	await waitFor(() => assert.ok(document.activeElement === sendAction));
 	await user.click(details);
-	await user.click(await row.findByRole("button", { name: "View diff" }));
-	const diff = await row.findByRole("region", { name: "Unified diff text" });
+	const inspector = await row.findByRole("region", { name: "Details: team/public · PR #7" });
+	const diffButton = await within(inspector).findByRole("button", { name: "View diff" });
+	await user.click(diffButton);
+	const diff = await within(inspector).findByRole("region", { name: "Unified diff text" });
 	await waitFor(() => assert.ok(diff.querySelector('[data-diff-kind="add"] span[style]')));
-	const wide = { ...DESKTOP, width: 720, height: 1160 };
-	for (const scheme of ["light", "dark"] as const) {
-		await behavior.setViewport(wide, scheme);
-		window.scrollTo(0, 0);
-		await saveSnapshot("details", wide.width, scheme);
+	const files = within(inspector).getByRole("heading", { level: 4, name: "Changed files" });
+	const path = within(inspector).getByText(longPath);
+	for (const viewport of [
+		{ ...wide, height: 1108 },
+		{ ...phone, height: 1180 },
+	]) {
+		for (const scheme of ["light", "dark"] as const) {
+			await behavior.setViewport(viewport, scheme);
+			assert.ok(fontSize(files) < fontSize(commits));
+			assert.equal(document.activeElement === diffButton, true);
+			assert.equal(details.getAttribute("aria-expanded"), "true");
+			assert.equal(diffButton.getAttribute("aria-expanded"), "true");
+			assert.ok(path.getBoundingClientRect().right <= inspector.getBoundingClientRect().right);
+			noOverflow(repository);
+			noOverflow(inspector);
+			window.scrollTo(0, 0);
+			await saveSnapshot("details", viewport.width, scheme);
+		}
 	}
 });
 
@@ -758,11 +804,26 @@ it("shows branch push time separately from commit time and keeps quiet tracked r
 	assert.notEqual(pushTime?.dateTime, commitTime?.dateTime);
 	assert.ok(!within(pushes).queryByRole("button", { name: /Send/ }));
 	assert.equal(sends.length, 0);
-	for (const viewport of [DESKTOP, PHONE]) {
+	const longBranch = `feature/${"refresh-tracker-cached-repository-data-without-blocking-the-pane-".repeat(2)}tests`;
+	replace({
+		...snapshot,
+		rows: snapshot.rows.map((row) =>
+			row.name === "team/private" && row.pushes
+				? {
+						...row,
+						pushes: { ...row.pushes, rows: row.pushes.rows.map((push) => ({ ...push, branch: longBranch })) },
+					}
+				: row,
+		),
+	});
+	const branch = await within(pushes).findByText(longBranch);
+	for (const viewport of [{ ...DESKTOP, width: 720 }, PHONE]) {
 		for (const scheme of ["light", "dark"] as const) {
 			await behavior.setViewport(viewport, scheme);
 			assert.equal(window.matchMedia(`(prefers-color-scheme: ${scheme})`).matches, true);
 			assert.ok(privateRepo.scrollWidth <= privateRepo.clientWidth + 1);
+			assert.ok(branch.getClientRects().length > 1);
+			assert.ok(branch.getBoundingClientRect().right <= pushTime!.getBoundingClientRect().left);
 		}
 	}
 	const [published, tracked] = snapshot.rows;

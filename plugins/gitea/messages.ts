@@ -6,6 +6,7 @@ export const messages = giteaPlugin.messages({
 		title: "Gitea Tracker",
 		open: "Open Gitea Tracker",
 		settings: "Gitea Tracker preferences",
+		settingsTooltip: "Gitea Tracker preferences — charts and activity display",
 		refresh: "Refresh now",
 		loading: "Loading…",
 		owner: "Only Pi owners can use the server’s Gitea account.",

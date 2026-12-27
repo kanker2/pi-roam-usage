@@ -27,7 +27,7 @@ A refresh reads at most 20 pages of issues and pull requests per repository for 
 
 ## Choose what the pane shows
 
-Under **Your preferences → Gitea Tracker → Activity display**, all four options start on:
+To choose which charts and activity appear, use the gear in the tracker toolbar (**Gitea Tracker preferences**). **Activity display** is the first section. You can also reach it from **Your preferences → Gitea Tracker**. All four options start on:
 
 - **Stars** shows the 30-day star series where the tracker has observations.
 - **Issues** shows recent issue rows and their header count, and the 30-day series of issues opened.
