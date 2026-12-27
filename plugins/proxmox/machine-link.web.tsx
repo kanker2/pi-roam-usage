@@ -58,9 +58,11 @@ export function GuestMachineLink(props: Props) {
 function IndependentSshActions({
 	workspace,
 	panel,
+	disabled,
 }: {
 	workspace: WorkspaceId;
 	panel: { current: AbortController | null };
+	disabled: boolean;
 }) {
 	const { t } = useMessages(messages);
 	const links = useLinks();
@@ -74,13 +76,14 @@ function IndependentSshActions({
 			<RowNote>{t("machineLinkIndependentNote")}</RowNote>
 			<div className={styles.itemMeta}>
 				{canAdd && (
-					<Button density="compact" hierarchy="secondary" onClick={() => setAdding(true)}>
+					<Button density="compact" hierarchy="secondary" disabled={disabled} onClick={() => setAdding(true)}>
 						{t("machineLinkAddHost")}
 					</Button>
 				)}
 				<Button
 					density="compact"
 					hierarchy="tertiary"
+					disabled={disabled}
 					onClick={() => links.open({ kind: "workspace", workspace }, { kind: "settings" })}
 				>
 					{t("machineLinkWorkspaceSettings")}
@@ -174,7 +177,7 @@ function MachineLinkControls({ workspace, guest, access, onForget }: Props & { o
 			<RowNote>{t("machineLinkLead")}</RowNote>
 			{revision === undefined && action.pending ? <LoadingStatus label={t("machineLinkLoading")} /> : null}
 			<ErrorLine text={action.error} />
-			<IndependentSshActions workspace={workspace} panel={lifetime} />
+			<IndependentSshActions workspace={workspace} panel={lifetime} disabled={action.pending} />
 			{revision === undefined ? (
 				action.error && (
 					<div>
@@ -192,13 +195,14 @@ function MachineLinkControls({ workspace, guest, access, onForget }: Props & { o
 								disabled={action.pending}
 								hierarchy="secondary"
 								onClick={() => {
-									void action
-										.run((ctx) => access.openMachineLink({ guest, revision }, ctx))
-										.then((result) => {
-											if (lifetime.current && result.kind === "done") {
-												links.open({ kind: "thing", thing: result.value, workspace }, { kind: "settings" });
-											}
-										});
+									const panel = lifetime.current;
+									if (!panel) return;
+									// Keep independent SSH actions disabled until this check and its navigation finish.
+									void action.run(async (ctx) => {
+										const thing = await access.openMachineLink({ guest, revision }, ctx);
+										if (!panel.signal.aborted)
+											links.open({ kind: "thing", thing, workspace }, { kind: "settings" });
+									});
 								}}
 							>
 								{t("machineLinkOpen")}

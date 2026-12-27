@@ -1302,6 +1302,13 @@ it("uses the native SSH Thing picker, discards late or revoked reviews and opens
 it("offers native SSH setup independently after Proxmox refuses an unpinned guest", async (t) => {
 	const ssh = ids.thing("independent-ssh", SshHost);
 	const summary = { ...SAMPLE_SUMMARY, status: { ...SAMPLE_SUMMARY.status, pveVersion: "9.2.21", release: "9.2" } };
+	const staleRevision = "70b3c998-3a4b-4228-9bf0-dfe18476d303";
+	const heldOpen = Promise.withResolvers<void>();
+	let savedRevision: string | null = null;
+	const missingIdentity = () =>
+		invalid("args", "Proxmox: machineLinkIdentityMissing", {
+			message: messages.message("machineLinkIdentityMissing"),
+		});
 	const opens: unknown[] = [];
 	const page = await fixturePage(
 		{
@@ -1328,12 +1335,16 @@ it("offers native SSH setup independently after Proxmox refuses an unpinned gues
 					clearToken: NO_MACHINE_LINK.openMachineLink,
 					setSafety: NO_MACHINE_LINK.openMachineLink,
 					testConnection: NO_MACHINE_LINK.openMachineLink,
+					machineLinkRevision: async () => savedRevision,
 					reviewMachineLink: async (args) => {
 						assert.equal(args.machine, ssh);
 						assert.equal(args.revision, null);
-						throw invalid("args", "Proxmox: machineLinkIdentityMissing", {
-							message: messages.message("machineLinkIdentityMissing"),
-						});
+						throw missingIdentity();
+					},
+					openMachineLink: async ({ revision }) => {
+						assert.equal(revision, staleRevision);
+						await heldOpen.promise;
+						throw missingIdentity();
 					},
 				})),
 			],
@@ -1351,7 +1362,8 @@ it("offers native SSH setup independently after Proxmox refuses an unpinned gues
 	);
 	const { screen, user } = page;
 	await user.click(await screen.findByRole("button", { name: "Show details for k3s-worker #117" }));
-	await user.click(await screen.findByRole("button", { name: "SSH Machine association" }));
+	const disclosure = await screen.findByRole("button", { name: "SSH Machine association" });
+	await user.click(disclosure);
 	await user.click(await screen.findByRole("combobox", { name: "Choose an SSH Machine" }));
 	await user.click(await screen.findByRole("option", { name: "Approved SSH" }));
 	await user.click(screen.getByRole("button", { name: "Review association" }));
@@ -1359,6 +1371,32 @@ it("offers native SSH setup independently after Proxmox refuses an unpinned gues
 	assert.equal(screen.queryByRole("button", { name: "Save association" }), null);
 	assert.equal(screen.queryByRole("button", { name: "Open associated Machine" }), null);
 	assert.deepEqual(opens, []);
+
+	// A saved link can still be present after a downgrade, but its Open cannot race native navigation.
+	await user.click(disclosure);
+	savedRevision = staleRevision;
+	await user.click(disclosure);
+	const open = await screen.findByRole<HTMLButtonElement>("button", { name: "Open associated Machine" });
+	const addAfterReview = screen.getByRole<HTMLButtonElement>("button", { name: "Add SSH host" });
+	const workspaceSettings = screen.getByRole<HTMLButtonElement>("button", { name: "Open workspace settings" });
+	let blockedWhileOpening = false;
+	try {
+		open.focus();
+		await user.keyboard("{Enter}");
+		await waitFor(() => assert.equal(open.disabled, true));
+		blockedWhileOpening = addAfterReview.disabled && workspaceSettings.disabled;
+		disclosure.focus();
+		await user.keyboard("{Tab}");
+		blockedWhileOpening &&= document.activeElement !== addAfterReview && document.activeElement !== workspaceSettings;
+	} finally {
+		heldOpen.resolve();
+	}
+	await screen.findByText(/won’t save or open an association/);
+	assert.equal(blockedWhileOpening, true, "both native actions must be disabled and skipped by Tab during Open");
+	assert.equal(page.log.calls.filter(({ method }) => method === "openMachineLink").length, 1);
+	assert.equal(screen.queryByRole("dialog"), null);
+	assert.deepEqual(opens, []);
+	await waitFor(() => assert.equal(addAfterReview.disabled || workspaceSettings.disabled, false));
 
 	for (const viewport of [DESKTOP, PHONE]) {
 		await page.behavior.setViewport(viewport, "dark");
@@ -1373,9 +1411,12 @@ it("offers native SSH setup independently after Proxmox refuses an unpinned gues
 		assert.equal(host.value, "", "the guest name and cluster address must not prefill SSH");
 		assert.equal(account.value, "", "native sign-in must not default to a Proxmox account");
 		within(sheet).getByRole("button", { name: "Close" });
-		host.focus();
+		account.focus();
+		await user.keyboard("fixture-operator");
 		await page.behavior.setViewport(viewport, "dark");
-		assert.equal(document.activeElement === host, true);
+		assert.equal(account.value, "fixture-operator");
+		assert.equal(document.activeElement === account, true);
+		assert.deepEqual(opens, []);
 		await user.keyboard("{Escape}");
 		await waitFor(() => assert.equal(screen.queryByRole("dialog") === null, true));
 		await waitFor(() => assert.equal(document.activeElement === add, true));
@@ -1383,9 +1424,7 @@ it("offers native SSH setup independently after Proxmox refuses an unpinned gues
 	await user.click(screen.getByRole("button", { name: "Open workspace settings" }));
 	assert.deepEqual(opens, [{ target: { kind: "workspace", workspace: pi }, to: { kind: "settings" } }]);
 	assert.deepEqual(
-		page.log.calls.filter(({ method }) =>
-			/^(?:makeThing|saveMachineLink|openMachineLink|test|configure)$/.test(method),
-		),
+		page.log.calls.filter(({ method }) => /^(?:makeThing|saveMachineLink|test|configure)$/.test(method)),
 		[],
 	);
 	assert.deepEqual(page.errors, []);

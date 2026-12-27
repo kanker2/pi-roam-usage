@@ -23,7 +23,9 @@ Choose **+ → Proxmox** in a session and select a cluster. Each section has its
 
 ## Use an SSH Machine with a guest
 
-In a guest’s **Details**, open **SSH Machine association**. **Add SSH host** opens Pi’s native SSH form if the workspace lets you add one. Enter the guest’s own SSH destination and approved account, preferably non-root, and verify its host-key fingerprint through a trusted channel before accepting it. **Open workspace settings** lets you find existing SSH hosts. These native controls work without a Proxmox association. Adding a host opens its settings; it does not associate it with the guest or move a conversation. Use Pi’s native machine controls and **Work** permission to run on the host.
+In a guest’s **Details**, open **SSH Machine association**. **Add SSH host** opens Pi’s native SSH form if the workspace lets you add one. Enter the guest’s own SSH destination and approved account, preferably non-root, and verify its host-key fingerprint through a trusted channel before accepting it. **Open workspace settings** lets you find existing SSH hosts. These native controls work without a Proxmox association. Adding a host opens its settings; it does not associate it with the guest or move a conversation.
+
+An SSH host belongs to the workspace where it is added and follows Pi’s normal inheritance and role rules in workspaces below it. People need native **Use** for hands-on access. Agents need native **Work here** to run commands. The Proxmox plugin makes no sharing or permission changes.
 
 To save an association, choose an existing Pi SSH Machine, select **Review association**, check the guest’s registration, then select **Save association**. Verify that the Machine points to the intended guest and account. Proxmox does not check the Machine’s SSH address, account or credentials.
 
