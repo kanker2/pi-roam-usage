@@ -479,6 +479,20 @@
       "assetPath": "assets/icons/autoresearch.svg",
       "lightAssetPath": "assets/icons/light/autoresearch.svg",
       "darkAssetPath": "assets/icons/dark/autoresearch.svg"
+    },
+    {
+      "slug": "voice",
+      "title": "Voice dictation",
+      "pluginName": "rcarmo.voice",
+      "issueNumber": null,
+      "tier": "tier3",
+      "tierLabel": "STUDIO",
+      "roamManifestIcon": "chat_bubble",
+      "subtitle": "Composer microphone",
+      "summary": "Dictate into the Pi Roam composer using your browser's speech recognition.",
+      "assetPath": "assets/icons/voice.svg",
+      "lightAssetPath": "assets/icons/light/voice.svg",
+      "darkAssetPath": "assets/icons/dark/voice.svg"
     }
   ]
 }
