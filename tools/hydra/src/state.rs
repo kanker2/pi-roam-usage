@@ -432,6 +432,10 @@ impl Transaction<'_> {
 pub(crate) struct Offer(Option<Entry>);
 
 impl Offer {
+    pub(crate) fn has_invite(&self) -> bool {
+        self.0.is_some()
+    }
+
     pub(crate) fn bytes(&self) -> &[u8] {
         self.0.as_ref().map_or(&RESUME, |entry| &entry.bytes)
     }

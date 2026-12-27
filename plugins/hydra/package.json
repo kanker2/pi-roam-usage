@@ -1,6 +1,6 @@
 {
 	"name": "pi-roam-hydra",
-	"version": "0.3.2",
+	"version": "0.3.3",
 	"description": "Connect Linux machines to Pi Roam over Iroh with a single-use installation command.",
 	"type": "module",
 	"license": "MIT",
