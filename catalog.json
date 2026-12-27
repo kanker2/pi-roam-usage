@@ -240,7 +240,7 @@
       "pluginName": "rcarmo.hydra",
       "packageName": "pi-roam-hydra",
       "title": "Hydra",
-      "version": "0.3.3",
+      "version": "0.3.4",
       "description": "Connect Linux machines to Pi Roam over Iroh with a single-use installation command.",
       "icon": "settings_ethernet",
       "iconSvg": "plugins/hydra/icon.svg",
