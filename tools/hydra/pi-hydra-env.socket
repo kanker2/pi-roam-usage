@@ -1,4 +1,5 @@
 [Unit]
+ConditionPathExists=!/etc/systemd/system/.pi-hydra-rebind-closed
 Description=Hydra private pi-env socket
 [Socket]
 ListenStream=/run/pi-hydra-env.sock

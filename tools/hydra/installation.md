@@ -19,9 +19,23 @@ The bundle installer checks the native executable headers, runs version probes, 
 
 Leave **Linux execution account** blank for a new locked `pi-hydra` account, or to reuse a managed installation’s retained account. Enter the name of an existing local non-root account to use it for pi-env commands. Use 1–32 lowercase letters, digits, underscores or hyphens, starting with a letter or underscore. A matching archive with `--user` support is required for a custom account. Older archives still accept `sh ./install.sh` for the default account. Typing `pi-hydra` in Pi uses the same invocation as leaving the field blank.
 
-The installer keeps the bound account on enrolment retries and during maintenance. It rejects attempts to change the binding and leaves the existing account and its home unchanged. Hydra offers that account’s home in Pi’s folder picker. Terminals use its configured login shell and start in the selected folder. Use an account with a working login shell if you need interactive terminals. Agent work can access resources that account already has permission to use; check its access before you choose it.
+Enrolment retries, upgrades and binary rollbacks keep the bound account. To change it, use the separate `rebind` maintenance command below. Hydra offers that account’s home in Pi’s folder picker. Terminals use its configured login shell and start in the selected folder. Use an account with a working login shell if you need interactive terminals. Agent work can access resources that account already has permission to use; check its access before you choose it.
 
 The separate locked `pi-hydra-link` account holds the link identity and invitation in `/var/lib/pi-hydra-link`. The pi-env listener is a local Unix socket accessible to the link account. The broker supplies a separate per-process token to `run-env` on stdin. The unchanged upstream `pi-env` daemon takes that token via `serve --token`, so it appears in the daemon’s process arguments. Removing that last hop requires a supported private input such as stdin or a file descriptor in upstream `pi-env`.
+
+## Change a paired host’s execution account
+
+Use a verified Hydra 0.3.5 or later bundle. If the host has an older release, run `sh install.sh upgrade` from that bundle first. Close the host’s Hydra Work sessions and kept terminals. As root, run:
+
+```sh
+sh install.sh rebind --user NAME
+```
+
+Both the old and new accounts must be existing local non-root accounts. The installer does not create an account or move, copy or change ownership of either home. The new account applies to everyone with Work or Use on that Machine, including places that inherit it. Check the account’s permissions first.
+
+The command keeps the parent, slot and link identity. It blocks new Hydra work during the switch and refuses if accepted work is still running or queued. Binary rollback keeps the new account. Use only a 0.3.5 or later installer for maintenance after a rebind.
+
+After an interruption, repeat the same `rebind` command. It either restores the old account and asks you to retry the change, or finishes starting the already-committed new account. No new pairing invitation is needed. Verify Link status and a terminal in the new account’s home before resuming work.
 
 ## Manual installation
 
