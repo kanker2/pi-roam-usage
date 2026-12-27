@@ -77,6 +77,7 @@ export function rowFor(now: number, find: Collected, previous?: Repo): Repo {
 			observed,
 			issues: find.partial ? null : created.filter((item) => !item.pr).length,
 			pulls: find.partial ? null : created.filter((item) => item.pr).length,
+			commits: find.commitTimes ? find.commitTimes.filter((at) => utcDay(at) === day).length : null,
 		};
 	});
 	const commits = find.code.commits.status === "failed" ? previous?.commits : find.commits;

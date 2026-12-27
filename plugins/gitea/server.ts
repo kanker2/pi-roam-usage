@@ -4,6 +4,7 @@ import { admitOwner, ServerRuntime } from "@earendil-works/pi-roam/v1/server";
 import { Preferences } from "@earendil-works/pi-roam/v1/server/preferences";
 import { Secrets } from "@earendil-works/pi-roam/v1/server/secrets";
 import {
+	GiteaCommitChartPreference,
 	GiteaCommitsPreference,
 	GiteaIssuesPreference,
 	GiteaPullsPreference,
@@ -26,6 +27,7 @@ export default defineFacet((host, self) => {
 		GiteaIssuesPreference,
 		GiteaPullsPreference,
 		GiteaCommitsPreference,
+		GiteaCommitChartPreference,
 	]);
 	const vaultFor = (secrets: import("@earendil-works/pi-roam/v1").Reference<typeof Secrets>): Vault => ({
 		seal: (value) => secrets.seal({ value }, BACKGROUND_CONTEXT),

@@ -10,7 +10,7 @@ Use `rcarmo__gitea__pane__close({})` when asked to close the pane. `{ requested:
 
 ## Ask an owner to act in the UI
 
-Direct the owner to the tracker’s preferences gear, then **Activity display**, to show or hide Stars, Issues, Pull requests and Commits. The options leave scheduled tracking and the separate branch-push feed unchanged. The agent has no tool for this preference section.
+Direct the owner to the tracker’s preferences gear, then **Activity display**, to show or hide Stars, Issues, Pull requests, Commit chart and Commits. The options leave scheduled tracking and the separate branch-push feed unchanged. The agent has no tool for this preference section.
 
 Only a Pi owner can configure the HTTPS instance and access token, select repositories, read tracker data, run a refresh or review and confirm a repository write. Direct them to **Your preferences → Gitea Tracker** for connection and tracking settings, **Details** for an issue or pull request, and **View diff** for a pull request or commit. The owner can also open **Repository actions** in the same preferences to draft a create, fork or metadata edit. Never ask for a token or private repository contents in the conversation. The pane does not expose a private read tool, a comment tool or a Git push tool.
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.2.7] - 2026-12-28
+
+- Add a 30-day default-branch commit chart beside stars, issues and PRs, with its own **Commit chart** option in **Activity display**. The chart shows gaps when a refresh cannot complete the read within 10 pages.
+
 ## [0.2.6] - 2026-12-28
 
 - Match GitHub Tracker's pane header: the toolbar shows the title, totals, refresh status, **Refresh now** and the preferences gear in the same order and type. The status reads **Refreshing…** during a check instead of a separate row.

@@ -91,6 +91,17 @@ it("uses local hourly schedule including overnight, and keeps missing daily data
 	assert.equal(clipped.days.at(-1)?.pulls, 151);
 });
 
+it("counts default-branch commits per UTC day and leaves an unread or clipped series as gaps", () => {
+	const now = Date.parse("2026-07-07T12:00:00Z");
+	const row = rowFor(now, { ...seen(now), commitTimes: [now - 60_000, now - 120_000, now - DAY, now - 40 * DAY] });
+	assert.deepEqual(
+		row.days.slice(-3).map((day) => day.commits),
+		[0, 1, 2],
+	);
+	assert.ok(rowFor(now, { ...seen(now), commitTimes: [] }).days.every((day) => day.commits === 0));
+	assert.ok(rowFor(now, seen(now), row).days.every((day) => day.commits === null));
+});
+
 it("seals credentials, scopes discovery to the connection, and never restores sharing eligibility from disk", async () => {
 	const f = fixture();
 	try {

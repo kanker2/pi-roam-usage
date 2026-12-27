@@ -30,6 +30,8 @@ export type Collected = {
 	pushes?: Pushes;
 	code: CodeActivity;
 	releases?: Releases;
+	/** Default-branch commit times for the 30-day chart; absent when the read failed or was clipped. */
+	commitTimes?: number[];
 	stars: number | null;
 	partial: boolean;
 };
@@ -70,6 +72,8 @@ const DISCOVERY_PAGES = 100;
 const ITEM_PAGES = 20;
 const PUSH_PAGES = 3;
 const PUSH_PAGE_SIZE = 20;
+const COMMIT_PAGES = 10;
+const COMMIT_CHART_TIMEOUT = 10_000;
 const LIMIT = 50;
 const MAX_BODY = 2 * 1024 * 1024;
 const PREFIX = "/api/v1";
@@ -599,7 +603,7 @@ export class GiteaApi {
 		}
 	}
 
-	async #commits(path: string, branch: string, now: number, signal?: AbortSignal): Promise<Commits> {
+	async #commits(path: string, branch: string, now: number, signal?: AbortSignal) {
 		const query = new URLSearchParams({
 			sha: branch,
 			page: "1",
@@ -611,17 +615,48 @@ export class GiteaApi {
 		const { data } = await this.#send(`${path}/commits?${query}`, signal);
 		if (!Array.isArray(data) || data.length > ACTIVITY_LIMIT) throw new ApiError("invalid");
 		const rows = new Map<string, Commits["rows"][number]>();
+		let tip: string | undefined;
 		for (const raw of data) {
 			const row = object(raw);
 			const sha = gitSha(row.sha);
 			if (!sha) throw new ApiError("invalid");
+			tip ??= sha;
 			const commit = object(row.commit);
 			const at = timestamp(object(commit.committer).date);
 			if (at < now - DAY || at > now) continue;
 			const title = text(commit.message, MAX_BODY).split(/\r?\n/, 1)[0].trim();
 			rows.set(sha, { sha, author: login(row.author), title: clip(this.#project(title), 280), at });
 		}
-		return this.#project({ branch, rows: [...rows.values()].sort((a, b) => b.at - a.at) });
+		const sample: Commits = { branch, rows: [...rows.values()].sort((a, b) => b.at - a.at) };
+		return this.#project({ sample, tip });
+	}
+
+	// Daily chart counts by commit time. Keep only the time: no messages, authors or emails.
+	async #commitTimes(path: string, tip: string, now: number, signal?: AbortSignal) {
+		const times: number[] = [];
+		const since = Math.floor(now / DAY) * DAY - 29 * DAY;
+		const partial = await this.#pages(
+			`${path}/commits`,
+			new URLSearchParams({
+				sha: tip,
+				// Include commits at midnight even when the server uses an exclusive cutoff.
+				since: new Date(since - 1000).toISOString(),
+				stat: "false",
+				verification: "false",
+				files: "false",
+			}),
+			COMMIT_PAGES,
+			(data) => {
+				const row = object(data);
+				const sha = gitSha(row.sha);
+				if (!sha) throw new ApiError("invalid");
+				const at = timestamp(object(object(row.commit).committer).date);
+				if (at >= since && at <= now) times.push(at);
+				return sha;
+			},
+			signal,
+		);
+		return partial ? undefined : times;
 	}
 
 	// Use the repository's event clock. A commit can reach a branch in a push
@@ -772,7 +807,7 @@ export class GiteaApi {
 			}
 		}
 		const branch = gitRef(row.default_branch);
-		const commitFeed: { feed: Feed; value?: Commits } =
+		const commitFeed: { feed: Feed; value?: { sample: Commits; tip: string | undefined } } =
 			row.has_code === false
 				? { feed: { status: "no-code" } }
 				: row.empty === true
@@ -786,6 +821,15 @@ export class GiteaApi {
 			row.has_code === false
 				? { feed: { status: "no-code" } }
 				: await this.#codeFeed(() => this.#pushes(path, canonical, nonNegative(row.id), now, signal), now, signal);
+		// Pin the chart to the sampled default-branch tip across pages. Read it last so it does
+		// not spend the request budget needed by the recent activity feeds.
+		const tip = commitFeed.value?.tip;
+		const commitTimes = tip
+			? await this.#optional(() => {
+					const timeout = AbortSignal.timeout(COMMIT_CHART_TIMEOUT);
+					return this.#commitTimes(path, tip, now, signal ? AbortSignal.any([signal, timeout]) : timeout);
+				}, signal)
+			: undefined;
 		const checked = this.#project({
 			repo,
 			items: [...items.values()].sort((a, b) => b.updated - a.updated || b.number - a.number),
@@ -797,9 +841,10 @@ export class GiteaApi {
 			...checked,
 			items: checked.items.map((item) => ({ ...item, title: clip(item.title, 280) })),
 			code: { commits: commitFeed.feed, pushes: pushFeed.feed },
-			...(commitFeed.value && { commits: commitFeed.value }),
+			...(commitFeed.value && { commits: commitFeed.value.sample }),
 			...(pushFeed.value && { pushes: pushFeed.value }),
 			...(releases && { releases }),
+			...(commitTimes && { commitTimes }),
 		};
 	}
 
