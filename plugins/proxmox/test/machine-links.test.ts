@@ -200,6 +200,22 @@ it("links one reviewed guest registration in one source and workspace with nativ
 		await assert.rejects(link.reviewMachineLink!({ ...request, machine: wrongMachine }, ctx), unavailable);
 		await assert.rejects(link.reviewMachineLink!({ ...request, machine: device as MachineId }, ctx), unavailable);
 		assert.deepEqual(calls, [], "scope and native type must be checked before calling Proxmox");
+		// Older inventory rows cannot be associated, even if they carry other plausible identifiers.
+		for (const type of ["qemu", "lxc"] as const) {
+			const selection = { ...guest, type };
+			rows = [
+				{
+					...selection,
+					ctime: 1_800_000_000,
+					...(type === "qemu" ? { smbios1: "uuid=98aded28-00c0-4be4-9f60-a7c6f12c6ebc" } : {}),
+				},
+			];
+			await assert.rejects(
+				link.reviewMachineLink!({ ...request, guest: selection }, ctx),
+				/machineLinkIdentityMissing/,
+			);
+			assert.equal(await link.machineLinkRevision!({ type, vmid: guest.vmid }, ctx), null);
+		}
 		for (const missing of [
 			[{ ...registered, uid: undefined }],
 			[{ ...registered, rtime: 0 }],
@@ -310,6 +326,9 @@ it("links one reviewed guest registration in one source and workspace with nativ
 			context,
 		);
 		assert.equal(await link.openMachineLink!({ guest, revision }, ctx), machine);
+		rows = [guest];
+		await assert.rejects(link.openMachineLink!({ guest, revision }, ctx), /machineLinkIdentityMissing/);
+		assert.equal(await link.machineLinkRevision!(slot, ctx), revision, "downgrade leaves only an inert reference");
 		for (const replacement of [
 			{ ...registered, uid: "bcdefghijklmnopqrstu" },
 			{ ...registered, rtime: registered.rtime + 1 },

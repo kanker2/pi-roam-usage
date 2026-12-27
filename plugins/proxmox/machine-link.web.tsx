@@ -4,6 +4,7 @@ import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
 import { SshHost } from "@earendil-works/pi-roam/v1/ssh";
 import {
 	type Access,
+	AddThing,
 	ConfirmPopover,
 	ErrorLine,
 	RowNote,
@@ -11,6 +12,8 @@ import {
 	useLinks,
 	useMessages,
 	useThings,
+	useWatch,
+	useWorkspace,
 } from "@earendil-works/pi-roam/v1/web";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { LoadingStatus } from "../../shared/loading-status/loading-status.tsx";
@@ -21,6 +24,8 @@ import styles from "./proxmox.module.css";
 type Edit = Access<typeof ClusterKind.contract, "edit">;
 
 type Props = { workspace: WorkspaceId; guest: GuestMachineSelection; access: Edit };
+const NO_READ = [] as const;
+const SSH_HOST_START = { kind: SshHost.name } as const;
 
 export function GuestMachineLink(props: Props) {
 	const { t } = useMessages(messages);
@@ -46,6 +51,56 @@ export function GuestMachineLink(props: Props) {
 					<MachineLinkControls {...props} onForget={() => disclosure.current?.focus()} />
 				</div>
 			) : null}
+		</Stack>
+	);
+}
+
+function IndependentSshActions({
+	workspace,
+	panel,
+}: {
+	workspace: WorkspaceId;
+	panel: { current: AbortController | null };
+}) {
+	const { t } = useMessages(messages);
+	const links = useLinks();
+	const held = useWorkspace(workspace, NO_READ);
+	const can = held.kind === "ready" ? held.held.can : undefined;
+	const makes = useWatch(can?.present?.makes);
+	const canAdd = can?.make !== undefined && makes?.includes(SshHost.name) === true;
+	const [adding, setAdding] = useState(false);
+	return (
+		<Stack gap="small">
+			<RowNote>{t("machineLinkIndependentNote")}</RowNote>
+			<div className={styles.itemMeta}>
+				{canAdd && (
+					<Button density="compact" hierarchy="secondary" onClick={() => setAdding(true)}>
+						{t("machineLinkAddHost")}
+					</Button>
+				)}
+				<Button
+					density="compact"
+					hierarchy="tertiary"
+					onClick={() => links.open({ kind: "workspace", workspace }, { kind: "settings" })}
+				>
+					{t("machineLinkWorkspaceSettings")}
+				</Button>
+			</div>
+			{adding && (
+				<AddThing
+					kind={SshHost}
+					start={SSH_HOST_START}
+					workspace={workspace}
+					onClose={() => setAdding(false)}
+					onAdded={(added) => {
+						if (!panel.current) return;
+						setAdding(false);
+						if (added.kind === "thing") {
+							links.open({ kind: "thing", thing: added.thing, workspace }, { kind: "settings" });
+						}
+					}}
+				/>
+			)}
 		</Stack>
 	);
 }
@@ -119,6 +174,7 @@ function MachineLinkControls({ workspace, guest, access, onForget }: Props & { o
 			<RowNote>{t("machineLinkLead")}</RowNote>
 			{revision === undefined && action.pending ? <LoadingStatus label={t("machineLinkLoading")} /> : null}
 			<ErrorLine text={action.error} />
+			<IndependentSshActions workspace={workspace} panel={lifetime} />
 			{revision === undefined ? (
 				action.error && (
 					<div>

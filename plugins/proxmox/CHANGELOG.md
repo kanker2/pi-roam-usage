@@ -3,6 +3,7 @@
 ## [0.2.14] - 2026-12-27
 
 - In a guest’s Details, review and associate an existing Pi SSH Machine in the current workspace. Open its native settings after Pi rechecks the guest registration and access.
+- Add an SSH host through Pi or open workspace settings when Proxmox cannot supply a guest registration. These actions do not save an association or move a conversation.
 
 ## [0.2.13] - 2026-12-27
 

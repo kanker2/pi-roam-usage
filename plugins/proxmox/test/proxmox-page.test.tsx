@@ -27,6 +27,7 @@ import {
 	ClusterView,
 	EMPTY_PROXMOX_HEALTH_STATUS,
 	extractProxmoxOrigin,
+	messages,
 	type ProxmoxClusterConfig,
 	type ProxmoxClusterInput,
 	type ProxmoxClusterOverview,
@@ -1210,6 +1211,7 @@ it("uses the native SSH Thing picker, discards late or revoked reviews and opens
 	assert.equal(runCount("machineLinkRevision"), 0);
 	await user.click(disclosure);
 	const pick = await screen.findByRole("combobox", { name: "Choose an SSH Machine" });
+	assert.equal(screen.queryByRole("button", { name: "Add SSH host" }), null, "native Make is not available here");
 	await user.click(pick);
 	await screen.findByRole("option", { name: "Approved SSH" });
 	assert.equal(screen.queryByRole("option", { name: "Read-only machine" }), null);
@@ -1295,4 +1297,96 @@ it("uses the native SSH Thing picker, discards late or revoked reviews and opens
 	page.behavior.setTicks(cluster, ["use"]);
 	await waitFor(() => assert.equal(screen.queryByRole("button", { name: "SSH Machine association" }) !== null, false));
 	assert.equal(screen.queryByText("Approved SSH"), null);
+});
+
+it("offers native SSH setup independently after Proxmox refuses an unpinned guest", async (t) => {
+	const ssh = ids.thing("independent-ssh", SshHost);
+	const summary = { ...SAMPLE_SUMMARY, status: { ...SAMPLE_SUMMARY.status, pveVersion: "9.2.21", release: "9.2" } };
+	const opens: unknown[] = [];
+	const page = await fixturePage(
+		{
+			as: { person: ids.person("ssh-setup-owner"), name: "Fixture owner", owner: true },
+			tree: {
+				workspace: pi,
+				kind: ids.kind("pi.things.pi"),
+				name: "Fixture",
+				things: [
+					{ thing: cluster, kind: ClusterKind.name, name: "Lab", ticks: ["use", "edit"] },
+					{ thing: ssh, kind: SshHost.name, name: "Approved SSH", ticks: ["read", "use"] },
+				],
+			},
+			serve: [
+				standIn(ClusterKind, () => ({
+					...NO_MACHINE_LINK,
+					summary: () => constant(summary),
+					config: () => constant(SAMPLE_CONFIG),
+					overview: async () => ({ ...SAMPLE_OVERVIEW, summary }),
+					workflow: async () => ({ workflow: "metrics.vm", summary: "", result: [] }),
+					request: NO_MACHINE_LINK.openMachineLink,
+					setConnection: NO_MACHINE_LINK.openMachineLink,
+					setToken: NO_MACHINE_LINK.openMachineLink,
+					clearToken: NO_MACHINE_LINK.openMachineLink,
+					setSafety: NO_MACHINE_LINK.openMachineLink,
+					testConnection: NO_MACHINE_LINK.openMachineLink,
+					reviewMachineLink: async (args) => {
+						assert.equal(args.machine, ssh);
+						assert.equal(args.revision, null);
+						throw invalid("args", "Proxmox: machineLinkIdentityMissing", {
+							message: messages.message("machineLinkIdentityMissing"),
+						});
+					},
+				})),
+			],
+			builtIns: [...BUILT_INS, "environments", "secrets", "ssh"],
+			facets: [{ name: "rcarmo.proxmox", facet: proxmoxWeb }],
+			address: `/w/${pi}/t/${cluster}?view=${ClusterView}`,
+		},
+		context,
+	);
+	t.after(() => page.close(context));
+	page.render(
+		<ViewHostProvider value={{ open: (target, to) => opens.push({ target, to }) }}>
+			<Page />
+		</ViewHostProvider>,
+	);
+	const { screen, user } = page;
+	await user.click(await screen.findByRole("button", { name: "Show details for k3s-worker #117" }));
+	await user.click(await screen.findByRole("button", { name: "SSH Machine association" }));
+	await user.click(await screen.findByRole("combobox", { name: "Choose an SSH Machine" }));
+	await user.click(await screen.findByRole("option", { name: "Approved SSH" }));
+	await user.click(screen.getByRole("button", { name: "Review association" }));
+	await screen.findByText(/won’t save or open an association/);
+	assert.equal(screen.queryByRole("button", { name: "Save association" }), null);
+	assert.equal(screen.queryByRole("button", { name: "Open associated Machine" }), null);
+	assert.deepEqual(opens, []);
+
+	for (const viewport of [DESKTOP, PHONE]) {
+		await page.behavior.setViewport(viewport, "dark");
+		const add = await screen.findByRole("button", { name: "Add SSH host" });
+		add.focus();
+		await page.behavior.setViewport(viewport, "light");
+		assert.equal(document.activeElement === add, true);
+		await user.keyboard("{Enter}");
+		const sheet = await screen.findByRole("dialog");
+		const host = await within(sheet).findByRole<HTMLInputElement>("textbox", { name: "Host" });
+		const account = within(sheet).getByRole<HTMLInputElement>("textbox", { name: "User" });
+		assert.equal(host.value, "", "the guest name and cluster address must not prefill SSH");
+		assert.equal(account.value, "", "native sign-in must not default to a Proxmox account");
+		within(sheet).getByRole("button", { name: "Close" });
+		host.focus();
+		await page.behavior.setViewport(viewport, "dark");
+		assert.equal(document.activeElement === host, true);
+		await user.keyboard("{Escape}");
+		await waitFor(() => assert.equal(screen.queryByRole("dialog") === null, true));
+		await waitFor(() => assert.equal(document.activeElement === add, true));
+	}
+	await user.click(screen.getByRole("button", { name: "Open workspace settings" }));
+	assert.deepEqual(opens, [{ target: { kind: "workspace", workspace: pi }, to: { kind: "settings" } }]);
+	assert.deepEqual(
+		page.log.calls.filter(({ method }) =>
+			/^(?:makeThing|saveMachineLink|openMachineLink|test|configure)$/.test(method),
+		),
+		[],
+	);
+	assert.deepEqual(page.errors, []);
 });

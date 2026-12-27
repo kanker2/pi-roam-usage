@@ -85,12 +85,15 @@ export const messages = proxmoxPlugin.messages({
 		guestDetails: "Details",
 		machineLinkHeading: "SSH Machine association",
 		machineLinkLead:
-			"Choose an existing Pi SSH Machine. Verify it points to this guest and uses the intended approved account (prefer a non-root account). Pi does not check the SSH destination or account here.",
+			"To associate an SSH Machine, Proxmox must report the guest’s registration UID and time. Verify that the Machine points to this guest and uses the approved account (prefer a non-root account). Pi does not check the SSH destination or account here.",
+		machineLinkIndependentNote:
+			"You can add an SSH host or open an existing one in Pi’s workspace settings without a Proxmox association. Adding a host here will not link it to this guest or move the conversation.",
+		machineLinkAddHost: "Add SSH host",
+		machineLinkWorkspaceSettings: "Open workspace settings",
 		machineLinkLoading: "Checking the saved association…",
 		machineLinkMachinesLoading: "Loading SSH Machines…",
 		machineLinkMachinesUnavailable: "The workspace's SSH Machines could not be listed.",
-		machineLinkMachinesEmpty:
-			"No SSH Machines with Use in this workspace. Configure and share them in Pi's Settings.",
+		machineLinkMachinesEmpty: "No SSH Machines with Use in this workspace.",
 		machineLinkPick: "Choose an SSH Machine",
 		machineLinkRetry: "Retry",
 		machineLinkReview: "Review association",
@@ -116,7 +119,7 @@ export const messages = proxmoxPlugin.messages({
 		machineLinkGuestChanged:
 			"The selected guest changed or is no longer visible. Refresh the dashboard and review again.",
 		machineLinkIdentityMissing:
-			"Proxmox did not return a verifiable guest identity. The guest may be locked, or its registration UID and time may be unavailable.",
+			"Pi can’t verify this guest’s registration and won’t save or open an association. The guest may be locked, or its registration UID and time may be unavailable.",
 		machineLinkReviewChanged:
 			"The review or binding is out of date. Reopen SSH Machine association and review again. If the cluster connection changed, review a new association.",
 		machineLinkLimit:
