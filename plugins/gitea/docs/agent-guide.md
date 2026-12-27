@@ -1,0 +1,15 @@
+# Show Gitea Tracker
+
+Open the session pane when a Pi owner asks to review activity on their Gitea instance. The agent can arrange the pane without reading its contents or making requests to Gitea.
+
+## Open or close the pane
+
+Inspect `api("rcarmo__gitea")` in Code Mode. Use `rcarmo__gitea__pane__open({})` to request the side pane in this session. Its acknowledgement is `{ opened: true }`. Opening does not refresh Gitea and does not grant access to data in the pane.
+
+Use `rcarmo__gitea__pane__close({})` when asked to close the pane. `{ requested: true }` acknowledges the request; it does not confirm that a viewer closed a tab. An active write draft or confirmation can block a close request. Closing the pane leaves scheduled checks running.
+
+## Ask an owner to act in the UI
+
+Only a Pi owner can configure the HTTPS instance and access token, select repositories, read tracker data, run a refresh or review and confirm a repository write. Direct them to **Your preferences → Gitea Tracker** for connection and tracking settings. Never ask for a token in the conversation.
+
+To discuss a particular item, ask an owner with Send permission to choose **Send to Agent** on a visible issue or pull request and review its URL. The tracker allows sharing only after a recent public observation and a fresh anonymous check of the repository and item. Respect a missing action or a rejected send. A shared URL grants no additional access or authority to write to Gitea.

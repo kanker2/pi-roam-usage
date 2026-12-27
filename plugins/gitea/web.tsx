@@ -1,0 +1,890 @@
+import { Button, Field, IconButton, Input, TextArea } from "@earendil-works/elanor-react";
+import { type Context, defineFacet, type SessionId, Translations } from "@earendil-works/pi-roam/v1";
+import {
+	CheckRow,
+	type Command,
+	ConfirmSheet,
+	command,
+	ErrorLine,
+	type Held,
+	PickRow,
+	RefreshIcon,
+	RowList,
+	RowNote,
+	SettingsIcon,
+	useAction,
+	useCommand,
+	useEvents,
+	useHeld,
+	useMe,
+	useMessages,
+} from "@earendil-works/pi-roam/v1/web";
+import { MeModalRoute } from "@earendil-works/pi-roam/v1/web/chrome";
+import { useSessionTabs } from "@earendil-works/pi-roam/v1/web/coding";
+import { openModalRoute } from "@earendil-works/pi-roam/v1/web/kit";
+import { preferenceSection } from "@earendil-works/pi-roam/v1/web/preferences";
+import {
+	SessionParts,
+	type SideCommandsProps,
+	type SidePartProps,
+	type SideTabNameProps,
+	sidePart,
+} from "@earendil-works/pi-roam/v1/web/transcript";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { LoadingStatus } from "../../shared/loading-status/loading-status.tsx";
+import { closableSidePaneIds } from "../../shared/pane-close/pane-close.ts";
+import { type SendTarget, usePaneSend } from "../../shared/send-to-agent/send-to-agent.tsx";
+import { usePaneSendDeadline } from "../../shared/send-to-agent/use-deadline.ts";
+import { TransferPicker } from "../../shared/transfer-picker/transfer-picker.tsx";
+import {
+	DAY,
+	GiteaPaneClose,
+	type Item,
+	LIMIT,
+	type Repo,
+	recent,
+	type Settings,
+	type Snapshot,
+	Tracker,
+} from "./contract.ts";
+import { GiteaPane } from "./contract.web.ts";
+import { History } from "./history.tsx";
+import { GiteaIcon } from "./icon.tsx";
+import { messages } from "./messages.ts";
+import { giteaPlugin } from "./plugin.ts";
+import styles from "./tracker.module.css";
+
+const openCommand: Command = { id: giteaPlugin.id("open"), title: messages.message("open"), icon: GiteaIcon };
+function Commands({ open }: SideCommandsProps<undefined>) {
+	const me = useMe();
+	useCommand(openCommand, me?.kind === "person" && me.owner ? () => open() : undefined);
+	return null;
+}
+
+const NO_READ = [] as const;
+const pendingDrafts = new Map<SessionId, Set<symbol>>();
+// Tab name reporters run for background tabs without mounting the Tracker dashboard.
+function PaneCloseWatcher({ session }: SideTabNameProps<undefined>) {
+	const tabs = useSessionTabs();
+	const hold = useHeld(GiteaPaneClose, tabs ? { session } : undefined, NO_READ);
+	const read = hold.kind === "ready" ? hold.held.can.read : undefined;
+	useEvents(read?.requested, () => {
+		if (!tabs || pendingDrafts.get(session)?.size) return;
+		const ids = closableSidePaneIds(tabs.views, GiteaPane.part);
+		if (ids.length > 0) tabs.close(ids);
+	});
+	return null;
+}
+
+function TrackerSidePane({ session, conversation }: SidePartProps<undefined>) {
+	return <TrackerPane key={`${session}:${conversation}`} target={{ session, conversation }} />;
+}
+
+export default defineFacet((_host, self) => {
+	self.contribute(Translations, messages.translations);
+	command(self, openCommand);
+	self.contribute(SessionParts, [
+		sidePart({
+			token: GiteaPane,
+			title: messages.message("title"),
+			icon: GiteaIcon,
+			component: TrackerSidePane,
+			tabName: PaneCloseWatcher,
+			commands: Commands,
+			route: { parse: () => ({ value: undefined, inner: [] }), format: () => [] },
+		}),
+	]);
+	preferenceSection(self, {
+		name: "gitea",
+		title: messages.message("title"),
+		icon: GiteaIcon,
+		component: () => <TrackerPane preferences />,
+	});
+});
+const read = ["snapshot"] as const;
+type Client = Held<typeof Tracker, typeof read>["plain"];
+type Props = { client: Client; state: Snapshot };
+export function TrackerPane({ preferences = false, target }: { preferences?: boolean; target?: SendTarget }) {
+	const { t } = useMessages(messages);
+	const hold = useHeld(Tracker, {}, read);
+	if (hold.kind === "loading") return <LoadingStatus label={t("loading")} />;
+	if (hold.kind !== "ready") return <RowNote>{t("owner")}</RowNote>;
+	const props = { client: hold.held.plain, state: hold.held.data.snapshot };
+	const key = props.state.binding;
+	return preferences ? <Preferences key={key} {...props} /> : <Dashboard key={key} {...props} target={target} />;
+}
+const stamp = (time: number) =>
+	new Date(time).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+const PREVIEW = 5;
+const VISIBILITY_MAX_AGE = 3_600_000;
+const visibleItems = (row: Repo, expanded: boolean) => (expanded ? row.items : row.items.slice(0, PREVIEW));
+function httpsOrigin(value: string) {
+	if (!/^https:\/\/[^/?#\\\s]+\/?$/i.test(value)) return null;
+	const url = URL.parse(value);
+	return url && url.protocol === "https:" && !url.username && !url.password && !value.includes("@")
+		? url.origin
+		: null;
+}
+const validSegment = (value: string) => value !== "." && value !== ".." && /^[a-z0-9._-]{1,100}$/i.test(value);
+function repoParts(value: string): [string, string] | null {
+	const [owner, name, extra] = value.split("/");
+	return owner && name && extra === undefined && validSegment(owner) && validSegment(name) ? [owner, name] : null;
+}
+const itemUrl = (repoUrl: string, item: Item) =>
+	Number.isSafeInteger(item.number) && item.number > 0
+		? `${repoUrl}/${item.pr ? "pulls" : "issues"}/${item.number}`
+		: null;
+
+export function Dashboard({ client, state, target }: Props & { target?: SendTarget | undefined }) {
+	const { t } = useMessages(messages);
+	const action = useAction();
+	const [now, setNow] = useState(Date.now);
+	const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+	useEffect(() => {
+		const timer = setInterval(() => setNow(Date.now()), 30_000);
+		return () => clearInterval(timer);
+	}, []);
+	const origin = httpsOrigin(state.origin);
+	const active = useMemo(() => recent(origin ? state.rows : [], now), [origin, state.rows, now]);
+	const toggle = useCallback((name: string) => {
+		setExpanded((current) => {
+			const next = new Set(current);
+			if (!next.delete(name)) next.add(name);
+			return next;
+		});
+	}, []);
+	const send = usePaneSend(target);
+	useEffect(() => {
+		setExpanded((current) => {
+			const keep = [...current].filter((name) =>
+				state.rows.some((row) => row.name === name && row.active >= now - DAY),
+			);
+			return keep.length === current.size ? current : new Set(keep);
+		});
+	}, [state.rows, now]);
+	const changes = active.flatMap((row) => row.items);
+	const pulls = changes.filter((item) => item.pr).length;
+	const selected = state.settings.repos.length > 0;
+	const pending = state.busy || action.pending;
+	const rateLimited = now < state.rateUntil;
+	const empty = !origin
+		? t("connectFirst")
+		: !selected
+			? t("setup")
+			: !state.last && !pending
+				? t("waiting")
+				: !active.length && !state.failed.length && !pending
+					? t("quiet")
+					: null;
+	return (
+		<div className={styles.view}>
+			<div className={styles.bar}>
+				<strong>{t("work")}</strong>
+				{changes.length > 0 && <span>{t("totals", changes.length - pulls, pulls)}</span>}
+				<output>
+					{state.last ? t("checked", stamp(state.last)) : null}
+					{origin && !state.settings.enabled ? `${state.last ? " · " : ""}${t("paused")}` : null}
+				</output>
+				<IconButton
+					aria-label={t("refresh")}
+					disabled={!origin || !selected || pending || rateLimited}
+					onClick={() =>
+						void action.run(async (ctx) => {
+							try {
+								if (await client.refresh({}, ctx)) return;
+							} catch {
+								/* Do not show the upstream response. */
+							}
+							throw new Error(t("refreshFailed"));
+						})
+					}
+				>
+					<RefreshIcon />
+				</IconButton>
+				<IconButton aria-label={t("settings")} onClick={() => openModalRoute(MeModalRoute, ["gitea"])}>
+					<SettingsIcon />
+				</IconButton>
+			</div>
+			{origin && (
+				<div className={styles.tools}>
+					<RowNote>{t("connected", state.account, origin)}</RowNote>
+					<RepositoryActions client={client} state={state} origin={origin} session={target?.session} />
+				</div>
+			)}
+			<LoadingStatus label={pending ? t("checking") : undefined} />
+			<ErrorLine text={action.error} />
+			{rateLimited && <RowNote>{t("rateLimit", stamp(state.rateUntil))}</RowNote>}
+			{origin && state.failed.length > 0 && <ErrorLine text={t("failed", state.failed.join(", "))} />}
+			<div data-selectable="" className={styles.body}>
+				{empty && <RowNote>{empty}</RowNote>}
+				{origin &&
+					active.map((row) => (
+						<Repository
+							key={row.name}
+							row={row}
+							origin={origin}
+							binding={state.binding}
+							client={client}
+							now={now}
+							stale={state.failed.includes(row.name)}
+							send={
+								target && state.binding && row.public === true && state.settings.repos.includes(row.name)
+									? send
+									: undefined
+							}
+							expanded={expanded.has(row.name)}
+							onToggle={toggle}
+						/>
+					))}
+			</div>
+		</div>
+	);
+}
+const Repository = memo(function Repository({
+	row,
+	origin,
+	binding,
+	client,
+	now,
+	stale,
+	send,
+	expanded,
+	onToggle,
+}: {
+	row: Repo;
+	origin: string;
+	binding: string;
+	client: Client;
+	now: number;
+	stale: boolean;
+	send: ReturnType<typeof usePaneSend> | undefined;
+	expanded: boolean;
+	onToggle: (name: string) => void;
+}) {
+	const { t } = useMessages(messages);
+	const items = visibleItems(row, expanded);
+	const parts = repoParts(row.name);
+	const repoUrl = parts ? `${origin}/${parts.map(encodeURIComponent).join("/")}` : null;
+	const checkedAt = Date.now();
+	const repoExpiry = send && !stale ? Math.min(row.at + VISIBILITY_MAX_AGE, row.active + DAY) : 0;
+	let nextExpiry = Infinity;
+	const expiry = (item: Item) => Math.min(repoExpiry, item.updated + DAY);
+	for (const item of items) {
+		const end = expiry(item);
+		if (end > checkedAt) nextExpiry = Math.min(nextExpiry, end);
+	}
+	usePaneSendDeadline(nextExpiry);
+	const age = (at: number) => {
+		const minutes = Math.max(0, Math.floor((now - at) / 60_000));
+		return minutes < 60 ? t("ageMinutes", minutes) : t("ageHours", Math.floor(minutes / 60));
+	};
+	return (
+		<section className={styles.group} aria-label={row.name}>
+			<div className={styles.heading}>
+				<h2>
+					{repoUrl ? (
+						<a href={repoUrl} target="_blank" rel="noreferrer">
+							{row.name}
+						</a>
+					) : (
+						row.name
+					)}
+				</h2>
+				{stale && (
+					<small>
+						{t("stale")} · {stamp(row.at)}
+					</small>
+				)}
+				{!row.items.length && <small>{t("activity", age(row.active))}</small>}
+				{row.partial && <small>{t("partial")}</small>}
+				{row.clipped && <small>{t("clipped")}</small>}
+			</div>
+			<History name={row.name} days={row.days} />
+			{row.items.length > 0 && (
+				<table className={styles.work} aria-label={t("table", row.name)}>
+					<tbody>
+						{items.map((item) => {
+							const url = repoUrl && itemUrl(repoUrl, item);
+							const expiresAt = expiry(item);
+							const kind = t(item.pr ? "pr" : "issue");
+							const label = (
+								<>
+									<span className={styles.number}>
+										{kind} #{item.number}
+									</span>
+									<span className={styles.title}>{item.title}</span>
+								</>
+							);
+							return (
+								<tr key={`${item.pr}:${item.number}`}>
+									<td>
+										{url ? (
+											<a href={url} rel="noreferrer" target="_blank">
+												{label}
+											</a>
+										) : (
+											label
+										)}
+									</td>
+									<td>{item.created >= now - DAY && <small>{t("fresh")}</small>}</td>
+									<td className={styles.age}>
+										<time dateTime={new Date(item.updated).toISOString()}>{age(item.updated)}</time>
+									</td>
+									<td className={styles.shareSlot}>
+										{url &&
+											expiresAt > checkedAt &&
+											send?.({
+												t,
+												source: t("title"),
+												context: url,
+												allowNote: false,
+												guard: {
+													authorize: (ctx) =>
+														client.checkPublic(
+															{ binding, repo: row.name, number: item.number, pr: item.pr },
+															ctx,
+														),
+													denied: t("shareDenied"),
+												},
+												expiresAt,
+												compact: true,
+												triggerLabel: t("sendReference", row.name, kind, item.number),
+											})}
+									</td>
+								</tr>
+							);
+						})}
+					</tbody>
+				</table>
+			)}
+			{row.items.length > PREVIEW && (
+				<div>
+					<Button
+						hierarchy="tertiary"
+						density="compact"
+						aria-expanded={expanded}
+						onClick={() => onToggle(row.name)}
+					>
+						{expanded ? t("less") : t("more", row.items.length - PREVIEW)}
+					</Button>
+				</div>
+			)}
+		</section>
+	);
+});
+const hours = Array.from({ length: 24 }, (_, n) => ({ value: String(n), label: `${String(n).padStart(2, "0")}:00` }));
+const fullName = (name: string) => name;
+function owners(repos: readonly string[]) {
+	return [...Map.groupBy(repos, (name) => name.slice(0, name.indexOf("/")))].map(([owner, items]) => ({
+		key: owner,
+		label: owner,
+		items,
+	}));
+}
+function TrackingPreferences({ client, state }: Props) {
+	const { t } = useMessages(messages);
+	const { settings } = state;
+	const [names, setNames] = useState<readonly string[]>([]);
+	const { run, error, pending } = useAction(client);
+	const listed = useRef<Client>(undefined);
+	const save = useAction();
+	const available = useMemo(() => {
+		const trackedNames = new Set(settings.repos.map((name) => name.toLowerCase()));
+		return owners(names.filter((name) => !trackedNames.has(name.toLowerCase())));
+	}, [names, settings.repos]);
+	const tracked = useMemo(() => owners(settings.repos), [settings.repos]);
+	const configure = (patch: Partial<Settings>) =>
+		save.run(async (ctx) => {
+			try {
+				if (
+					await client.configure(
+						{ ...settings, ...patch, binding: state.binding, revision: state.settingsRevision },
+						ctx,
+					)
+				)
+					return;
+			} catch {
+				/* Do not show the upstream response. */
+			}
+			throw new Error(t("saveFailed"));
+		});
+	const load = useCallback(
+		async (force = false) => {
+			const result = await run(async (ctx) => {
+				try {
+					return await client.discover({ force }, ctx);
+				} catch {
+					throw new Error(t("discoverFailed"));
+				}
+			});
+			if (result.kind === "done" && listed.current === client) setNames(result.value);
+		},
+		[client, run, t],
+	);
+	useEffect(() => {
+		if (listed.current === client) return;
+		listed.current = client;
+		void load();
+	}, [client, load]);
+	return (
+		<div className={styles.prefs}>
+			<RowList>
+				<CheckRow
+					label={t("schedule")}
+					checked={settings.enabled}
+					disabled={save.pending}
+					onChange={(enabled) => void configure({ enabled })}
+				/>
+				{(["start", "end"] as const).map((field) => (
+					<PickRow
+						key={field}
+						label={t(field)}
+						presentation="dropdown"
+						pending={save.pending}
+						value={String(settings[field])}
+						options={hours}
+						onPick={(value) => void configure({ [field]: Number(value) })}
+					/>
+				))}
+			</RowList>
+			<RowNote>{t("scheduleNote", state.zone)}</RowNote>
+			<div className={styles.bar}>
+				<span>{t("limit", LIMIT)}</span>
+				<IconButton aria-label={t("reload")} disabled={pending} onClick={() => void load(true)}>
+					<RefreshIcon />
+				</IconButton>
+			</div>
+			<LoadingStatus label={pending ? t("loading") : undefined} />
+			<ErrorLine text={error} />
+			<ErrorLine text={save.error} />
+			{/* A newer server selection invalidates pending local selections, not just the next RPC. */}
+			<TransferPicker<string>
+				key={state.settingsRevision}
+				available={{
+					groups: available,
+					title: t("available"),
+					search: t("searchAvailable"),
+					empty: pending ? t("loading") : t("empty"),
+				}}
+				allowed={{ groups: tracked, title: t("tracked"), search: t("searchTracked"), empty: t("emptyTracked") }}
+				labels={{
+					selectVisible: t("selectVisible"),
+					clearSelection: t("clearSelection"),
+					noMatches: t("noMatches"),
+					add: t("add"),
+					remove: t("remove"),
+					limit: t("tooMany", LIMIT),
+				}}
+				pending={save.pending || pending}
+				remaining={LIMIT - settings.repos.length}
+				itemKey={fullName}
+				itemLabel={fullName}
+				onAdd={async (added) => (await configure({ repos: [...settings.repos, ...added].sort() })).kind === "done"}
+				onRemove={async (removed) =>
+					(await configure({ repos: settings.repos.filter((name) => !removed.includes(name)) })).kind === "done"
+				}
+			/>
+		</div>
+	);
+}
+
+type WriteKind = "create" | "fork" | "edit";
+type Proposal = {
+	kind: WriteKind;
+	binding: string;
+	owner: string;
+	name: string;
+	source?: string;
+	description?: string;
+	website?: string;
+	expectedDescription?: string;
+	expectedWebsite?: string;
+};
+const writeLabels = { create: "createRepo", fork: "forkRepo", edit: "editRepo" } as const;
+const writeConsequences = { create: "createConsequence", fork: "forkConsequence", edit: "editConsequence" } as const;
+
+function RepositoryActions({
+	client,
+	state,
+	origin,
+	session,
+}: Props & { origin: string; session?: SessionId | undefined }) {
+	const { t } = useMessages(messages);
+	const [kind, setKind] = useState<WriteKind>();
+	const [owner, setOwner] = useState(state.account);
+	const [name, setName] = useState("");
+	const [source, setSource] = useState("");
+	const [description, setDescription] = useState("");
+	const [website, setWebsite] = useState("");
+	const [baseline, setBaseline] = useState<Repo>();
+	const [proposal, setProposal] = useState<Proposal>();
+	const [notice, setNotice] = useState<{ failed: boolean; text: string }>();
+	const [formError, setFormError] = useState<string>();
+	const tried = useRef<Proposal>(undefined);
+	const writeAction = useAction(client);
+	const tracked = state.settings.repos.filter((repo) => repoParts(repo));
+	const edits = state.rows.filter(
+		(row) => state.settings.repos.includes(row.name) && !state.failed.includes(row.name) && repoParts(row.name),
+	);
+	const trigger = useRef<HTMLElement>(undefined);
+	const formHeading = useRef<HTMLHeadingElement>(null);
+	useLayoutEffect(() => {
+		if (kind) formHeading.current?.focus();
+		else trigger.current?.focus();
+	}, [kind]);
+	const [draftId] = useState(() => Symbol("Gitea write draft"));
+	useLayoutEffect(() => {
+		if (!session || !kind) return;
+		const drafts = pendingDrafts.get(session) ?? new Set<symbol>();
+		drafts.add(draftId);
+		pendingDrafts.set(session, drafts);
+		return () => {
+			drafts.delete(draftId);
+			if (!drafts.size) pendingDrafts.delete(session);
+		};
+	}, [session, kind, draftId]);
+	const closeDraft = () => {
+		setKind(undefined);
+		setBaseline(undefined);
+		setProposal(undefined);
+		setFormError(undefined);
+	};
+	const start = (next: WriteKind, from: HTMLElement) => {
+		trigger.current = from;
+		setOwner(state.account);
+		setName("");
+		setSource("");
+		setDescription("");
+		setWebsite("");
+		setNotice(undefined);
+		setKind(next);
+	};
+	const review = () => {
+		if (!kind || proposal || !state.binding) return;
+		setFormError(undefined);
+		const editTarget = baseline && edits.some((row) => row.name === baseline.name) ? repoParts(baseline.name) : null;
+		const target = kind === "edit" ? editTarget : repoParts(`${owner.trim()}/${name.trim()}`);
+		if (!target) return setFormError(t(kind === "edit" ? "chooseEdit" : "invalidTarget"));
+		const next: Proposal = { binding: state.binding, kind, owner: target[0], name: target[1] };
+		if (kind === "fork") {
+			if (!tracked.includes(source)) return setFormError(t("invalidSource"));
+			next.source = source;
+		} else if (kind === "create") {
+			if (description) next.description = description;
+		} else {
+			const site = website.trim();
+			if (website !== baseline?.website) {
+				const url = site ? URL.parse(site) : null;
+				if (site && (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password))
+					return setFormError(t("invalidWebsite"));
+				next.website = site;
+				next.expectedWebsite = baseline?.website ?? "";
+			}
+			if (description !== baseline?.description) {
+				next.description = description;
+				next.expectedDescription = baseline?.description ?? "";
+			}
+			if (next.website === undefined && next.description === undefined) return setFormError(t("noChanges"));
+		}
+		setProposal(next);
+	};
+	const confirm = async (ctx: Context) => {
+		if (!proposal || tried.current === proposal || proposal.binding !== state.binding) return;
+		if (proposal.kind === "edit" && !edits.some((row) => row.name === `${proposal.owner}/${proposal.name}`)) {
+			setFormError(t("chooseEdit"));
+			return;
+		}
+		if (proposal.kind === "fork" && !tracked.includes(proposal.source ?? "")) {
+			setFormError(t("invalidSource"));
+			return;
+		}
+		tried.current = proposal;
+		const result = await writeAction.run(() => client.write(proposal, ctx));
+		if (result.kind === "done" && result.value) {
+			setNotice({
+				failed: false,
+				text: t(proposal.kind === "fork" ? "forkAccepted" : "writeDone", `${proposal.owner}/${proposal.name}`),
+			});
+			closeDraft();
+		} else {
+			// The server sends only allowlisted write refusals, never upstream bodies. No automatic retry.
+			setNotice({ failed: true, text: result.kind === "failed" ? result.error : t("writeFailed") });
+		}
+	};
+	if (!state.binding) return null;
+	return (
+		<>
+			<div className={styles.actions} hidden={Boolean(kind)}>
+				{(Object.keys(writeLabels) as WriteKind[]).map((next) => (
+					<Button
+						key={next}
+						density="compact"
+						hierarchy="secondary"
+						disabled={(next === "edit" && !edits.length) || (next === "fork" && !tracked.length)}
+						onClick={(e) => start(next, e.currentTarget)}
+					>
+						{t(writeLabels[next])}
+					</Button>
+				))}
+			</div>
+			{notice && (notice.failed ? <ErrorLine text={notice.text} /> : <output>{notice.text}</output>)}
+			{kind && (
+				<form
+					className={styles.form}
+					onSubmit={(event) => {
+						event.preventDefault();
+						review();
+					}}
+				>
+					<h3 tabIndex={-1} ref={formHeading}>
+						{t(writeLabels[kind])}
+					</h3>
+					{kind === "edit" ? (
+						<RowList>
+							<PickRow
+								label={t("repository")}
+								presentation="dropdown"
+								value={baseline?.name ?? ""}
+								options={[
+									{ value: "", label: t("chooseRepository") },
+									...edits.map((row) => ({ value: row.name, label: row.name })),
+								]}
+								onPick={(selected) => {
+									const repo = edits.find((row) => row.name === selected);
+									setBaseline(repo);
+									setDescription(repo?.description ?? "");
+									setWebsite(repo?.website ?? "");
+								}}
+							/>
+						</RowList>
+					) : (
+						<>
+							{kind === "fork" && (
+								<RowList>
+									<PickRow
+										label={t("sourceRepo")}
+										presentation="dropdown"
+										value={source}
+										options={[
+											{ value: "", label: t("chooseRepository") },
+											...tracked.map((repo) => ({ value: repo, label: repo })),
+										]}
+										onPick={setSource}
+									/>
+								</RowList>
+							)}
+							<div className={styles.fields}>
+								<Field.Root>
+									<Field.Label>{t("destinationOwner")}</Field.Label>
+									<Input required value={owner} onValueChange={setOwner} maxLength={100} />
+								</Field.Root>
+								<Field.Root>
+									<Field.Label>{t("repoName")}</Field.Label>
+									<Input required value={name} onValueChange={setName} maxLength={100} />
+								</Field.Root>
+							</div>
+						</>
+					)}
+					{(kind === "create" || (kind === "edit" && baseline)) && (
+						<>
+							<Field.Root>
+								<Field.Label>{t("repoDescription")}</Field.Label>
+								<TextArea value={description} onValueChange={setDescription} maxLength={255} />
+							</Field.Root>
+							{kind === "edit" && (
+								<Field.Root>
+									<Field.Label>{t("repoWebsite")}</Field.Label>
+									<Input value={website} onValueChange={setWebsite} maxLength={2048} />
+								</Field.Root>
+							)}
+						</>
+					)}
+					{kind === "create" && <RowNote>{t("createConsequence")}</RowNote>}
+					<ErrorLine text={formError} />
+					<div className={styles.actions}>
+						<Button type="button" hierarchy="secondary" onClick={closeDraft}>
+							{t("cancel")}
+						</Button>
+						<Button
+							type="submit"
+							aria-haspopup="dialog"
+							disabled={(kind === "edit" && !baseline) || (kind === "fork" && !tracked.includes(source))}
+						>
+							{t("review")}
+						</Button>
+					</div>
+				</form>
+			)}
+			{proposal && (
+				<ConfirmSheet
+					title={t(writeLabels[proposal.kind])}
+					text={t(writeConsequences[proposal.kind])}
+					act={t("confirmWrite", t(writeLabels[proposal.kind]))}
+					danger={false}
+					onConfirm={confirm}
+					onClose={() => setProposal(undefined)}
+				>
+					<dl className={styles.summary}>
+						<dt>{t("origin")}</dt>
+						<dd>{origin}</dd>
+						<dt>{t("account")}</dt>
+						<dd>{state.account}</dd>
+						<dt>{t("destination")}</dt>
+						<dd>
+							{proposal.owner}/{proposal.name}
+						</dd>
+						{proposal.source !== undefined && (
+							<>
+								<dt>{t("sourceRepo")}</dt>
+								<dd>{proposal.source}</dd>
+							</>
+						)}
+						{proposal.description !== undefined && (
+							<>
+								<dt>{t("repoDescription")}</dt>
+								<dd>{proposal.description || t("emptyValue")}</dd>
+							</>
+						)}
+						{proposal.website !== undefined && (
+							<>
+								<dt>{t("repoWebsite")}</dt>
+								<dd>{proposal.website || t("emptyValue")}</dd>
+							</>
+						)}
+					</dl>
+				</ConfirmSheet>
+			)}
+		</>
+	);
+}
+
+function Preferences({ client, state }: Props) {
+	const { t } = useMessages(messages);
+	const origin = httpsOrigin(state.origin);
+	const [value, setValue] = useState(origin ?? "");
+	const [token, setToken] = useState("");
+	const [allowInsecureTls, setAllowInsecureTls] = useState(false);
+	const [error, setError] = useState<string>();
+	const [confirmDisconnect, setConfirmDisconnect] = useState(false);
+	const [replacement, setReplacement] = useState<{
+		origin: string;
+		token: string;
+		allowInsecureTls: boolean;
+		binding: string;
+	}>();
+	const action = useAction(client);
+	const connect = (request: NonNullable<typeof replacement>) => {
+		setToken("");
+		return action.run(async (ctx) => {
+			try {
+				if (await client.connect(request, ctx)) return;
+			} catch {
+				/* Never display submitted credentials or the upstream response. */
+			}
+			throw new Error(t("connectFailed"));
+		});
+	};
+	const reviewConnect = () => {
+		if (action.pending || replacement || !token.trim()) return;
+		const next = httpsOrigin(value.trim());
+		if (!next) return setError(t("invalidOrigin"));
+		setError(undefined);
+		const request = { origin: next, token: token.trim(), allowInsecureTls, binding: state.binding };
+		if (origin) setReplacement(request);
+		else void connect(request);
+	};
+	return (
+		<div className={styles.prefs}>
+			<form
+				className={styles.form}
+				onSubmit={(event) => {
+					event.preventDefault();
+					reviewConnect();
+				}}
+			>
+				{origin && <RowNote>{t("connected", state.account, origin)}</RowNote>}
+				<Field.Root disabled={action.pending}>
+					<Field.Label>{t("origin")}</Field.Label>
+					<Input
+						required
+						value={value}
+						onValueChange={(next) => {
+							setValue(next);
+							setAllowInsecureTls(false);
+						}}
+						maxLength={300}
+						autoComplete="off"
+						placeholder="https://git.example.com"
+					/>
+				</Field.Root>
+				<Field.Root disabled={action.pending}>
+					<Field.Label>{t("accessToken")}</Field.Label>
+					<Input
+						required
+						type="password"
+						autoComplete="new-password"
+						value={token}
+						onValueChange={setToken}
+						maxLength={4096}
+					/>
+				</Field.Root>
+				<RowNote>{t("tokenNote")}</RowNote>
+				<RowList>
+					<CheckRow
+						label={t("allowInsecureTlsLabel")}
+						checked={allowInsecureTls}
+						disabled={action.pending}
+						onChange={setAllowInsecureTls}
+					/>
+				</RowList>
+				<RowNote>{t("allowInsecureTlsNote")}</RowNote>
+				{origin && state.customCa && <RowNote>{t("customCa")}</RowNote>}
+				<ErrorLine text={error ?? action.error} />
+				<div className={styles.actions}>
+					<Button type="submit" pending={action.pending} aria-haspopup={origin ? "dialog" : undefined}>
+						{t(origin ? "reconnect" : "connect")}
+					</Button>
+					{origin && (
+						<Button
+							type="button"
+							hierarchy="secondary"
+							disabled={action.pending}
+							aria-haspopup="dialog"
+							onClick={() => setConfirmDisconnect(true)}
+						>
+							{t("disconnect")}
+						</Button>
+					)}
+				</div>
+			</form>
+			{origin && <TrackingPreferences client={client} state={state} />}
+			{origin && replacement && (
+				<ConfirmSheet
+					title={t("reconnectQuestion")}
+					text={t("reconnectNote", replacement.origin)}
+					act={t("reconnect")}
+					onClose={() => setReplacement(undefined)}
+					onConfirm={async () => {
+						await connect(replacement);
+					}}
+				/>
+			)}
+			{origin && confirmDisconnect && (
+				<ConfirmSheet
+					title={t("disconnectQuestion")}
+					text={t("disconnectNote", origin)}
+					act={t("disconnect")}
+					onClose={() => setConfirmDisconnect(false)}
+					onConfirm={async (ctx) => {
+						try {
+							if (await client.disconnect({ binding: state.binding }, ctx)) return;
+						} catch {
+							/* Never display the upstream response. */
+						}
+						throw new Error(t("disconnectFailed"));
+					}}
+				/>
+			)}
+		</div>
+	);
+}
