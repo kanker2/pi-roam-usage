@@ -31,7 +31,7 @@ import {
 	type SideTabNameProps,
 	sidePart,
 } from "@earendil-works/pi-roam/v1/web/transcript";
-import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { LoadingStatus } from "../../shared/loading-status/loading-status.tsx";
 import { closableSidePaneIds } from "../../shared/pane-close/pane-close.ts";
 import { type SendTarget, usePaneSend } from "../../shared/send-to-agent/send-to-agent.tsx";
@@ -50,6 +50,7 @@ import {
 	Tracker,
 } from "./contract.ts";
 import { GiteaPane } from "./contract.web.ts";
+import { type ActivityDisplay, DisplayPreferences, useActivityDisplay } from "./display.tsx";
 import { History } from "./history.tsx";
 import { GiteaIcon } from "./icon.tsx";
 import { type TrackerClient as Client, DiffPreview, ItemInspector } from "./item-details.tsx";
@@ -122,7 +123,9 @@ const VISIBILITY_MAX_AGE = 3_600_000;
 const rowStates = { open: "stateOpen", closed: "stateClosed", merged: "stateMerged", draft: "stateDraft" } as const;
 const issueKey = (name: string, item: Item) => `${name}:${item.pr}:${item.number}`;
 const commitKey = (name: string, sha: string) => `${name}:commit:${sha}`;
-const visibleItems = (row: Repo, expanded: boolean) => (expanded ? row.items : row.items.slice(0, PREVIEW));
+const enabledItems = (row: Repo, display: ActivityDisplay) =>
+	row.items.filter((item) => (item.pr ? display.pulls : display.issues));
+const visibleItems = (items: Item[], expanded: boolean) => (expanded ? items : items.slice(0, PREVIEW));
 function httpsOrigin(value: string) {
 	if (!/^https:\/\/[^/?#\\\s]+\/?$/i.test(value)) return null;
 	const url = URL.parse(value);
@@ -144,6 +147,7 @@ export function Dashboard({ client, state, target }: Props & { target?: SendTarg
 	const { t } = useMessages(messages);
 	const action = useAction();
 	const [now, setNow] = useState(Date.now);
+	const display = useActivityDisplay();
 	const [detail, setDetail] = useState<string>();
 	const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
 	useEffect(() => {
@@ -176,15 +180,21 @@ export function Dashboard({ client, state, target }: Props & { target?: SendTarg
 				(row) =>
 					state.settings.repos.includes(row.name) &&
 					!state.failed.includes(row.name) &&
-					(visibleItems(row, expanded.has(row.name)).some((item) => issueKey(row.name, item) === detail) ||
-						row.commits?.rows.some(({ sha }) => commitKey(row.name, sha) === detail)),
+					(visibleItems(enabledItems(row, display), expanded.has(row.name)).some(
+						(item) => issueKey(row.name, item) === detail,
+					) ||
+						(display.commits && row.commits?.rows.some(({ sha }) => commitKey(row.name, sha) === detail))),
 			)
 		) {
 			setDetail(undefined);
 		}
-	}, [rows, detail, expanded, state.settings.repos, state.failed]);
-	const changes = rows.flatMap((row) => row.items);
+	}, [rows, detail, expanded, state.settings.repos, state.failed, display]);
+	const changes = rows.flatMap((row) => enabledItems(row, display));
 	const pulls = changes.filter((item) => item.pr).length;
+	const issues = changes.length - pulls;
+	const totals = [issues ? t("issueCount", issues) : null, pulls ? t("pullCount", pulls) : null]
+		.filter(Boolean)
+		.join(" · ");
 	const selected = state.settings.repos.length > 0;
 	const pending = state.busy || action.pending;
 	const rateLimited = now < state.rateUntil;
@@ -201,7 +211,7 @@ export function Dashboard({ client, state, target }: Props & { target?: SendTarg
 		<div className={styles.view}>
 			<div className={styles.bar}>
 				<strong>{t("work")}</strong>
-				{changes.length > 0 && <span>{t("totals", changes.length - pulls, pulls)}</span>}
+				{totals && <span>{totals}</span>}
 				<output>
 					{state.last ? t("checked", stamp(state.last)) : null}
 					{origin && !state.settings.enabled ? `${state.last ? " · " : ""}${t("paused")}` : null}
@@ -243,11 +253,13 @@ export function Dashboard({ client, state, target }: Props & { target?: SendTarg
 			{origin && state.failed.length > 0 && <ErrorLine text={t("failed", state.failed.join(", "))} />}
 			<div data-selectable="" className={styles.body}>
 				{empty && <RowNote>{empty}</RowNote>}
+				{origin && selected && !Object.values(display).some(Boolean) && <RowNote>{t("allHidden")}</RowNote>}
 				{origin &&
 					rows.map((row) => (
 						<Repository
 							key={row.name}
 							row={row}
+							display={display}
 							origin={origin}
 							binding={state.binding}
 							client={client}
@@ -276,6 +288,7 @@ export function Dashboard({ client, state, target }: Props & { target?: SendTarg
 }
 const Repository = memo(function Repository({
 	row,
+	display,
 	origin,
 	binding,
 	client,
@@ -290,6 +303,7 @@ const Repository = memo(function Repository({
 	rateLimited,
 }: {
 	row: Repo;
+	display: ActivityDisplay;
 	origin: string;
 	binding: string;
 	client: Client;
@@ -305,7 +319,8 @@ const Repository = memo(function Repository({
 }) {
 	const { t } = useMessages(messages);
 	const id = useId();
-	const items = visibleItems(row, expanded);
+	const enabled = enabledItems(row, display);
+	const items = visibleItems(enabled, expanded);
 	const parts = repoParts(row.name);
 	const repoUrl = parts ? `${origin}/${parts.map(encodeURIComponent).join("/")}` : null;
 	const checkedAt = Date.now();
@@ -339,109 +354,111 @@ const Repository = memo(function Repository({
 					</small>
 				)}
 				{!row.items.length && row.active >= now - DAY && <small>{t("activity", age(row.active))}</small>}
-				{row.partial && <small>{t("partial")}</small>}
-				{row.clipped && <small>{t("clipped")}</small>}
+				{(display.issues || display.pulls) && row.partial && <small>{t("partial")}</small>}
+				{(display.issues || display.pulls) && row.clipped && <small>{t("clipped")}</small>}
 			</div>
-			{row.active >= now - DAY && <History name={row.name} days={row.days} />}
-			{row.items.length > 0 && (
-				<table className={styles.work} aria-label={t("table", row.name)}>
-					<tbody>
-						{items.map((item) => {
-							const url = repoUrl && itemUrl(repoUrl, item);
-							const expiresAt = expiry(item);
-							const kind = t(item.pr ? "pr" : "issue");
-							const key = issueKey(row.name, item);
-							const open = canRead && detail === key;
-							const inspector = `${id}-${item.number}`;
-							const metadata = [
-								item.state && t(rowStates[item.state]),
-								item.comments !== undefined && t("comments", item.comments),
-								item.created >= now - DAY && t("fresh"),
-							]
-								.filter(Boolean)
-								.join(" · ");
-							const label = (
-								<>
-									<span className={styles.number}>
-										{kind} #{item.number}
-									</span>
-									<span className={styles.title}>{item.title}</span>
-								</>
-							);
-							return (
-								<Fragment key={key}>
-									<tr>
-										<td className={styles.itemCell}>
-											{url ? (
-												<a href={url} rel="noreferrer" target="_blank">
-													{label}
-												</a>
-											) : (
-												label
+			{row.active >= now - DAY && <History name={row.name} days={row.days} display={display} />}
+			{items.length > 0 && (
+				<ul className={styles.work} aria-label={t("itemList", row.name)}>
+					{items.map((item) => {
+						const url = repoUrl && itemUrl(repoUrl, item);
+						const expiresAt = expiry(item);
+						const kind = t(item.pr ? "pr" : "issue");
+						const key = issueKey(row.name, item);
+						const open = canRead && detail === key;
+						const inspector = `${id}-${item.pr ? "pr" : "issue"}-${item.number}`;
+						const metadata = [
+							item.state && t(rowStates[item.state]),
+							item.comments !== undefined && t("comments", item.comments),
+							item.created >= now - DAY && t("fresh"),
+						]
+							.filter(Boolean)
+							.join(" · ");
+						return (
+							<li key={key}>
+								<div className={styles.activityRow}>
+									<div>
+										{url ? (
+											<a
+												className={styles.itemTitle}
+												href={url}
+												aria-describedby={`${inspector}-meta`}
+												rel="noreferrer"
+												target="_blank"
+											>
+												{item.title}
+											</a>
+										) : (
+											<span className={styles.itemTitle}>{item.title}</span>
+										)}
+										<small className={styles.itemMeta} id={`${inspector}-meta`}>
+											{kind} #{item.number}
+											{metadata && (
+												<>
+													{" "}
+													· <span>{metadata}</span>
+												</>
 											)}
-											{metadata && <small className={styles.itemMeta}>{metadata}</small>}
-										</td>
-										<td className={styles.inspectSlot}>
-											{url && canRead && (
-												<Button
-													density="compact"
-													hierarchy="tertiary"
-													aria-label={t("detailsLabel", row.name, kind, item.number)}
-													aria-expanded={open}
-													aria-controls={open ? inspector : undefined}
-													disabled={!open && rateLimited}
-													onClick={() => onDetail(key)}
-												>
-													{t("details")}
-												</Button>
-											)}
-										</td>
-										<td className={styles.age}>
-											<time dateTime={new Date(item.updated).toISOString()}>{age(item.updated)}</time>
-										</td>
-										<td className={styles.shareSlot}>
-											{url &&
-												expiresAt > checkedAt &&
-												send?.({
-													t,
-													source: t("title"),
-													context: url,
-													allowNote: false,
-													guard: {
-														authorize: (ctx) =>
-															client.checkPublic(
-																{ binding, repo: row.name, number: item.number, pr: item.pr },
-																ctx,
-															),
-														denied: t("shareDenied"),
-													},
-													expiresAt,
-													compact: true,
-													triggerLabel: t("sendReference", row.name, kind, item.number),
-												})}
-										</td>
-									</tr>
-									{open && (
-										<tr>
-											<td colSpan={4}>
-												<ItemInspector
-													id={inspector}
-													client={client}
-													binding={binding}
-													repo={row.name}
-													number={item.number}
-													pr={item.pr}
-												/>
-											</td>
-										</tr>
-									)}
-								</Fragment>
-							);
-						})}
-					</tbody>
-				</table>
+										</small>
+									</div>
+									<div className={styles.rowControls}>
+										{url && canRead && (
+											<Button
+												density="compact"
+												hierarchy="tertiary"
+												aria-label={t("detailsLabel", row.name, kind, item.number)}
+												aria-expanded={open}
+												aria-controls={open ? inspector : undefined}
+												disabled={!open && rateLimited}
+												onClick={() => onDetail(key)}
+											>
+												{t("details")}
+											</Button>
+										)}
+										{url &&
+											expiresAt > checkedAt &&
+											send?.({
+												t,
+												source: t("title"),
+												context: url,
+												allowNote: false,
+												guard: {
+													authorize: (ctx) =>
+														client.checkPublic(
+															{ binding, repo: row.name, number: item.number, pr: item.pr },
+															ctx,
+														),
+													denied: t("shareDenied"),
+												},
+												expiresAt,
+												compact: true,
+												triggerLabel: t("sendReference", row.name, kind, item.number),
+											})}
+									</div>
+									<time
+										className={styles.rowAge}
+										title={stamp(item.updated)}
+										dateTime={new Date(item.updated).toISOString()}
+									>
+										{age(item.updated)}
+									</time>
+								</div>
+								{open && (
+									<ItemInspector
+										id={inspector}
+										client={client}
+										binding={binding}
+										repo={row.name}
+										number={item.number}
+										pr={item.pr}
+									/>
+								)}
+							</li>
+						);
+					})}
+				</ul>
 			)}
-			{row.items.length > PREVIEW && (
+			{enabled.length > PREVIEW && (
 				<div>
 					<Button
 						hierarchy="tertiary"
@@ -449,76 +466,86 @@ const Repository = memo(function Repository({
 						aria-expanded={expanded}
 						onClick={() => onToggle(row.name)}
 					>
-						{expanded ? t("less") : t("more", row.items.length - PREVIEW)}
+						{expanded ? t("less") : t("more", enabled.length - PREVIEW)}
 					</Button>
 				</div>
 			)}
 			<div className={styles.codeActivity}>
-				<section className={styles.activityList} aria-labelledby={`${id}-commits`}>
-					<h3 id={`${id}-commits`}>{row.commits ? t("commitsOn", row.commits.branch) : t("commits")}</h3>
-					<FeedNote
-						kind="commits"
-						state={row.code?.commits}
-						stale={stale}
-						now={now}
-						count={row.commits?.rows.length ?? 0}
-					/>
-					{row.commits && row.commits.rows.length > 0 && (
-						<ul>
-							{row.commits.rows.map(({ sha, title, author, at }) => {
-								const short = sha.slice(0, 10);
-								const key = commitKey(row.name, sha);
-								const open = canRead && detail === key;
-								const inspector = `${id}-${sha}`;
-								const link =
-									repoUrl && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha) ? `${repoUrl}/commit/${sha}` : null;
-								return (
-									<li key={sha}>
-										<div className={styles.activityRow}>
-											<div>
-												{link ? (
-													<a href={link} rel="noreferrer" target="_blank">
-														<code>{short}</code> {title || t("unnamedCommit")}
-													</a>
-												) : (
-													<>
-														{short} {title || t("unnamedCommit")}
-													</>
-												)}
-												{author && <small className={styles.itemMeta}>{author}</small>}
-											</div>
-											{link && canRead && (
-												<Button
-													density="compact"
-													hierarchy="tertiary"
-													aria-label={t("commitDiff", short)}
-													aria-expanded={open}
-													aria-controls={open ? inspector : undefined}
-													disabled={!open && rateLimited}
-													onClick={() => onDetail(key)}
+				{display.commits && (
+					<section className={styles.activityList} aria-labelledby={`${id}-commits`}>
+						<h3 id={`${id}-commits`}>{row.commits ? t("commitsOn", row.commits.branch) : t("commits")}</h3>
+						<FeedNote
+							kind="commits"
+							state={row.code?.commits}
+							stale={stale}
+							now={now}
+							count={row.commits?.rows.length ?? 0}
+						/>
+						{row.commits && row.commits.rows.length > 0 && (
+							<ul>
+								{row.commits.rows.map(({ sha, title, author, at }) => {
+									const short = sha.slice(0, 10);
+									const key = commitKey(row.name, sha);
+									const open = canRead && detail === key;
+									const inspector = `${id}-${sha}`;
+									const link =
+										repoUrl && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha)
+											? `${repoUrl}/commit/${sha}`
+											: null;
+									return (
+										<li key={sha}>
+											<div className={styles.activityRow}>
+												<div>
+													{link ? (
+														<a href={link} rel="noreferrer" target="_blank">
+															<code>{short}</code> {title || t("unnamedCommit")}
+														</a>
+													) : (
+														<>
+															{short} {title || t("unnamedCommit")}
+														</>
+													)}
+													{author && <small className={styles.itemMeta}>{author}</small>}
+												</div>
+												<div className={styles.rowControls}>
+													{link && canRead && (
+														<Button
+															density="compact"
+															hierarchy="tertiary"
+															aria-label={t("commitDiff", short)}
+															aria-expanded={open}
+															aria-controls={open ? inspector : undefined}
+															disabled={!open && rateLimited}
+															onClick={() => onDetail(key)}
+														>
+															{t(open ? "hideDiff" : "viewDiff")}
+														</Button>
+													)}
+												</div>
+												<time
+													className={styles.rowAge}
+													title={t("committedAt", stamp(at))}
+													dateTime={new Date(at).toISOString()}
 												>
-													{t(open ? "hideDiff" : "viewDiff")}
-												</Button>
+													{age(at)}
+												</time>
+											</div>
+											{open && (
+												<DiffPreview
+													client={client}
+													binding={binding}
+													repo={row.name}
+													commit={sha}
+													id={inspector}
+												/>
 											)}
-											<time title={t("committedAt", stamp(at))} dateTime={new Date(at).toISOString()}>
-												{age(at)}
-											</time>
-										</div>
-										{open && (
-											<DiffPreview
-												client={client}
-												binding={binding}
-												repo={row.name}
-												commit={sha}
-												id={inspector}
-											/>
-										)}
-									</li>
-								);
-							})}
-						</ul>
-					)}
-				</section>
+										</li>
+									);
+								})}
+							</ul>
+						)}
+					</section>
+				)}
 				<section className={styles.activityList} aria-labelledby={`${id}-pushes`}>
 					<h3 id={`${id}-pushes`}>{t("pushes")}</h3>
 					<FeedNote
@@ -540,7 +567,11 @@ const Repository = memo(function Repository({
 											{t("pushCommitCount", count)}
 										</small>
 									</div>
-									<time title={t("pushedAt", stamp(at))} dateTime={new Date(at).toISOString()}>
+									<time
+										className={styles.rowAge}
+										title={t("pushedAt", stamp(at))}
+										dateTime={new Date(at).toISOString()}
+									>
 										{age(at)}
 									</time>
 								</li>
@@ -567,7 +598,9 @@ const Repository = memo(function Repository({
 									<code>{tag}</code>
 									{title && title !== tag && <> · {title}</>}
 								</span>
-								<time dateTime={new Date(at).toISOString()}>{age(at)}</time>
+								<time className={styles.rowAge} dateTime={new Date(at).toISOString()}>
+									{age(at)}
+								</time>
 							</li>
 						))}
 					</ul>
@@ -1066,6 +1099,7 @@ function Preferences({ client, state }: Props) {
 	};
 	return (
 		<div className={styles.prefs}>
+			<DisplayPreferences />
 			<form
 				className={styles.form}
 				onSubmit={(event) => {

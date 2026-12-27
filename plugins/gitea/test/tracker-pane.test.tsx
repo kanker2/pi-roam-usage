@@ -1,3 +1,4 @@
+// catalogue-test: preferences
 // roam-test: server shared/test/scheme.node.ts
 // roam-test: server plugins/gitea/test/screenshot.node.ts
 import assert from "node:assert/strict";
@@ -12,7 +13,11 @@ import { fixturePage } from "../../../shared/test/component.ts";
 import {
 	DAY,
 	type DiffTarget,
+	GiteaCommitsPreference,
+	GiteaIssuesPreference,
 	GiteaPaneClose,
+	GiteaPullsPreference,
+	GiteaStarsPreference,
 	type ItemDetails,
 	type Repo,
 	type Selection,
@@ -22,15 +27,40 @@ import {
 import { GiteaPane } from "../contract.web.ts";
 import { messages } from "../messages.ts";
 import web, { TrackerPane } from "../web.tsx";
-import { saveSnapshot } from "./screenshot.node.ts";
+import { pressRight, saveSnapshot } from "./screenshot.node.ts";
 
 const session = ids.session("gitea-tracker");
 const conversation = ids.conversation("2");
 const origin = "https://forge.example:3443";
 const url = `${origin}/team/public/pulls/7`;
 const sha = `fade012345${"a".repeat(30)}`;
+const tsPatch = [
+	"diff --git a/src/pane.ts b/src/pane.ts",
+	"--- a/src/pane.ts",
+	"+++ b/src/pane.ts",
+	"@@ -1,5 +1,5 @@",
+	" export function label(name: string) {",
+	"-  /* Use the old label",
+	'+  const prefix = "Ready";',
+	`   const message = \`<script>\${name}</script>\`;`,
+	"-  */ return name;",
+	"+  return prefix + message;",
+	" }",
+	"",
+].join("\n");
 const patch =
-	"diff --git a/src/pane.ts b/src/pane.ts\n--- a/src/pane.ts\n+++ b/src/pane.ts\n@@ -1 +1 @@\n-old text\n+<script>Fixture only</script>\n";
+	tsPatch +
+	[
+		"diff --git a/note.txt b/note.txt",
+		"--- /dev/null",
+		"+++ b/note.txt",
+		"@@ -0,0 +1 @@",
+		`+<em>Plain fixture</em> ${"a".repeat(150)}`,
+		"\\ No newline at end of file",
+	].join("\n");
+const longTitle =
+	"Keep refresh, selection and the repository activity pane responsive with long issue and pull request titles";
+const longPath = "components/repository-activity/screens/recent-changes/format-default-branch-commit-timestamp.ts";
 const fixtureDetail: ItemDetails = {
 	description: 'Private PR fixture <img src="https://outside.invalid/image.png">',
 	comments: { rows: [{ id: 1, author: "alex", at: Date.now(), body: "The new timer is easier to test." }], total: 1 },
@@ -43,7 +73,13 @@ const fixtureDetail: ItemDetails = {
 		deletions: 7,
 	},
 	reviews: { rows: [{ id: 1, author: "sam", state: "APPROVED", comments: 2, dismissed: false }], total: 1 },
-	files: { rows: [{ name: "src/pane.ts", status: "modified", additions: 34, deletions: 5 }], total: 3 },
+	files: {
+		rows: [
+			{ name: "src/pane.ts", status: "modified", additions: 34, deletions: 5 },
+			{ name: longPath, status: "added", additions: 10, deletions: 0 },
+		],
+		total: 3,
+	},
 };
 const share = "Send to Agent: team/public · PR #7";
 
@@ -58,6 +94,7 @@ async function mount(
 		readDetails?: (args: Selection) => Promise<ItemDetails>;
 		readDiff?: (args: DiffTarget) => Promise<string>;
 		shot?: boolean;
+		withDisplay?: boolean;
 	} = {},
 ) {
 	const now = Date.now();
@@ -73,25 +110,39 @@ async function mount(
 		pushes: { rows: [], limited: false },
 		description: "Old description",
 		website: "https://website.example",
-		days: options.shot
-			? Array.from({ length: 30 }, (_, i) => ({
-					day: Math.floor(now / DAY) * DAY - (29 - i) * DAY,
-					stars: i > 24 ? 9 : 8,
-					observed: true,
-					issues: i % 4,
-					pulls: i % 3,
-				}))
-			: [],
+		days:
+			options.shot || options.withDisplay
+				? Array.from({ length: 30 }, (_, i) => ({
+						day: Math.floor(now / DAY) * DAY - (29 - i) * DAY,
+						stars: i > 24 ? 9 : 8,
+						observed: true,
+						issues: i % 4,
+						pulls: i % 3,
+					}))
+				: [],
 		items: [
 			{
 				pr: true,
-				title: options.shot ? "Keep the activity pane responsive" : "Do not share this title",
+				title: options.shot || options.withDisplay ? longTitle : "Do not share this title",
 				number: 7,
 				created: now,
 				updated: now,
 				state: "merged",
 				comments: 4,
 			},
+			...(options.shot || options.withDisplay
+				? [
+						{
+							pr: false,
+							title: "Clarify when a scheduled refresh is paused",
+							number: 8,
+							created: now - 2 * DAY,
+							updated: now - 28 * 60_000,
+							state: "open" as const,
+							comments: 2,
+						},
+					]
+				: []),
 		],
 	};
 	const rows: Repo[] = [
@@ -125,17 +176,22 @@ async function mount(
 		{ ...row, name: "../outside", public: true },
 	];
 	const snapshot: Snapshot = {
-		settings: { repos: (options.shot ? rows.slice(0, 2) : rows).map((r) => r.name), enabled: true, start: 0, end: 0 },
+		settings: {
+			repos: (options.shot || options.withDisplay ? rows.slice(0, 2) : rows).map((r) => r.name),
+			enabled: true,
+			start: 0,
+			end: 0,
+		},
 		origin,
 		binding: "initial-binding",
 		settingsRevision: 0,
-		account: "rui",
+		account: options.shot ? "operator" : "rui",
 		customCa: false,
 		zone: "UTC",
 		last: now,
 		busy: false,
 		failed: [],
-		rows: options.shot ? rows.slice(0, 2) : rows,
+		rows: options.shot || options.withDisplay ? rows.slice(0, 2) : rows,
 		rateUntil: 0,
 	};
 	const start =
@@ -233,15 +289,7 @@ async function mount(
 									},
 									diff: async (args) => {
 										diffs.push(args);
-										return (
-											options.readDiff?.(args) ??
-											(options.shot
-												? patch.replace(
-														"-old text\n+<script>Fixture only</script>",
-														"-await refresh();\n+void refresh();",
-													)
-												: patch)
-										);
+										return options.readDiff?.(args) ?? (options.shot ? tsPatch : patch);
 									},
 									checkPublic: async (args) => {
 										checks.push(args);
@@ -268,6 +316,7 @@ async function mount(
 				</>
 			)}
 			<TrackerPane preferences={options.preferences ?? false} target={{ session, conversation }} />
+			{options.withDisplay && <TrackerPane preferences />}
 		</>,
 	);
 	return {
@@ -537,6 +586,7 @@ it("reads private details and native diff only on request, preserving focus in f
 	const panel = within(detail);
 	await panel.findByText(fixtureDetail.description);
 	panel.getByText("src/pane.ts");
+	panel.getByText(longPath);
 	panel.getByText("Modified");
 	panel.getByText("34 additions");
 	panel.getByText("alex", { exact: false });
@@ -548,13 +598,64 @@ it("reads private details and native diff only on request, preserving focus in f
 	await user.click(showDiff);
 	const code = await panel.findByRole("region", { name: "Unified diff text" });
 	assert.equal(code.textContent, patch);
-	assert.ok(!code.querySelector("script"));
+	assert.ok(!code.querySelector("script, em"));
+	const line = (kind: string, text: string) =>
+		[...code.querySelectorAll<HTMLElement>(`[data-diff-kind="${kind}"]`)].find((node) =>
+			node.textContent.startsWith(text),
+		);
+	const token = (kind: string, start: string, text: string) =>
+		[...(line(kind, start)?.querySelectorAll<HTMLElement>("span") ?? [])].find(
+			(cell) => cell.textContent.includes(text) && cell.style.color,
+		);
+	assert.ok(line("hunk", "@@ -1,5 +1,5 @@"));
+	assert.ok(line("header", "+++ b/note.txt"));
+	assert.ok(line("note", "\\ No newline"));
+	const keywordToken = () => token("add", "+  const prefix", "const");
+	const stringToken = () => token("add", "+  const prefix", "Ready");
+	await waitFor(
+		() =>
+			assert.equal(
+				Boolean(
+					keywordToken() &&
+						stringToken() &&
+						token("remove", "-  /*", "Use the old label") &&
+						token("context", "   const message", "const"),
+				),
+				true,
+			),
+		{ timeout: 5000 },
+	);
+	const keyword = keywordToken()!;
+	const string = stringToken()!;
+	const added = line("add", "+  const prefix")!;
+	const removed = line("remove", "-  /*")!;
+	const unknown = line("add", "+<em>")!;
+	assert.notEqual(getComputedStyle(keyword).color, getComputedStyle(string).color);
+	assert.ok(!unknown.querySelector("span[style]"));
+	assert.equal(code.textContent, patch);
+	const selection = window.getSelection()!;
+	selection.selectAllChildren(code.querySelector("code")!);
+	assert.equal(selection.toString(), patch);
+	// The browser uses the actual focused scroll viewport, including keyboard defaults.
+	selection.removeAllRanges();
 	code.focus();
+	await behavior.setViewport(PHONE, "light");
+	assert.ok(code.scrollWidth > code.clientWidth);
+	await pressRight();
+	await waitFor(() => assert.ok(code.scrollLeft > 0));
+	code.scrollLeft = 0;
+	selection.selectAllChildren(code.querySelector("code")!);
+	const lightKeyword = getComputedStyle(keyword).color;
+	const lightAdded = getComputedStyle(added).backgroundColor;
+	assert.notEqual(lightAdded, getComputedStyle(removed).backgroundColor);
 	for (const viewport of [DESKTOP, PHONE]) {
 		for (const scheme of ["dark", "light"] as const) {
 			await behavior.setViewport(viewport, scheme);
 			assert.equal(window.matchMedia(`(prefers-color-scheme: ${scheme})`).matches, true);
 			assert.equal(document.activeElement === code, true);
+			assert.equal(selection.toString(), patch);
+			assert.equal(getComputedStyle(added).backgroundColor === lightAdded, scheme === "light");
+			assert.equal(getComputedStyle(keyword).color === lightKeyword, scheme === "light");
 			assert.ok(group.scrollWidth <= group.clientWidth + 1);
 			assert.ok(detail.scrollWidth <= detail.clientWidth + 1);
 			assert.equal(showDiff.getAttribute("aria-expanded"), "true");
@@ -564,6 +665,7 @@ it("reads private details and native diff only on request, preserving focus in f
 	assert.deepEqual(diffs, [{ binding: "initial-binding", repo: "team/private", pull: 7 }]);
 	assert.deepEqual(sends, []);
 	assert.deepEqual(checks, []);
+	selection.removeAllRanges();
 	const commit = inside.getByRole("button", { name: `Diff for commit ${sha.slice(0, 10)}` });
 	await user.click(commit);
 	await waitFor(() => assert.equal(detail.isConnected, false));
@@ -604,19 +706,36 @@ it("renders the synthetic tracker screenshot with the new controls and real char
 	await screen.findByText("Published releases");
 	await screen.findByText("feature/retry");
 	for (const viewport of [
-		{ ...DESKTOP, width: 720, height: 800 },
-		{ ...PHONE, height: 980 },
+		{ ...DESKTOP, width: 720, height: 910 },
+		{ ...PHONE, height: 1180 },
 	]) {
 		for (const scheme of ["light", "dark"] as const) {
 			await behavior.setViewport(viewport, scheme);
 			await saveSnapshot("pane", viewport.width, scheme);
 		}
 	}
-	const row = within(screen.getByRole("region", { name: "team/public" }));
-	await user.click(row.getByRole("button", { name: "Details: team/public · PR #7" }));
+	const repository = screen.getByRole("region", { name: "team/public" });
+	const row = within(repository);
+	const title = row.getByRole("link", { name: longTitle });
+	const details = row.getByRole("button", { name: "Details: team/public · PR #7" });
+	const sendAction = row.getByRole("button", { name: share });
+	// On narrow panes the title has its own row; both actions remain in tab order.
+	assert.ok(details.getBoundingClientRect().top >= title.getBoundingClientRect().bottom);
+	assert.ok(repository.scrollWidth <= repository.clientWidth + 1);
+	title.focus();
+	await user.tab();
+	assert.ok(document.activeElement === details);
+	await user.tab();
+	assert.ok(document.activeElement === sendAction);
+	await user.keyboard("{Enter}");
+	await screen.findByRole("dialog", { name: "Send to Agent" });
+	await user.keyboard("{Escape}");
+	await waitFor(() => assert.ok(document.activeElement === sendAction));
+	await user.click(details);
 	await user.click(await row.findByRole("button", { name: "View diff" }));
-	await row.findByRole("region", { name: "Unified diff text" });
-	const wide = { ...DESKTOP, width: 720, height: 920 };
+	const diff = await row.findByRole("region", { name: "Unified diff text" });
+	await waitFor(() => assert.ok(diff.querySelector('[data-diff-kind="add"] span[style]')));
+	const wide = { ...DESKTOP, width: 720, height: 1160 };
 	for (const scheme of ["light", "dark"] as const) {
 		await behavior.setViewport(wide, scheme);
 		window.scrollTo(0, 0);
@@ -668,4 +787,56 @@ it("shows branch push time separately from commit time and keeps quiet tracked r
 	assert.ok(!quiet.queryByRole("table"));
 	replace({ ...snapshot, rows: [{ ...rows[0]!, pushes: { rows: [], limited: true } }, rows[1]!] });
 	await quiet.findByText(/Activity scan limit reached/);
+});
+
+it("applies and saves each of the personal activity filters without changing shared tracking", async (test) => {
+	const { screen, user, readPreference, log } = await mount(test, { withDisplay: true });
+	const display = within(await screen.findByRole("region", { name: "Activity display" }));
+	const repo = within(await screen.findByRole("region", { name: "team/public" }));
+	const privateRepo = within(await screen.findByRole("region", { name: "team/private" }));
+	const checks = [
+		["Stars", GiteaStarsPreference, () => repo.queryByRole("slider", { name: /Stars, last 30 days/ })],
+		["Issues", GiteaIssuesPreference, () => repo.queryByRole("slider", { name: /Issues opened, last 30 days/ })],
+		["Pull requests", GiteaPullsPreference, () => repo.queryByRole("slider", { name: /PRs opened, last 30 days/ })],
+		["Commits", GiteaCommitsPreference, () => privateRepo.queryByRole("region", { name: "Commits on main" })],
+	] as const;
+	const changedPr = () => repo.queryByRole("link", { name: longTitle });
+	const changedIssue = () => repo.queryByRole("link", { name: "Clarify when a scheduled refresh is paused" });
+	const details = repo.getByRole("button", { name: "Details: team/public · PR #7" });
+	await user.click(details);
+	await screen.findByText(fixtureDetail.description);
+	for (const [label, preference, visible] of checks) {
+		const control = display.getByRole("checkbox", { name: label });
+		assert.equal(control.getAttribute("aria-checked"), "true");
+		await waitFor(() => assert.equal(Boolean(visible()), true));
+		await user.click(control);
+		await waitFor(() => assert.equal(Boolean(visible()), false));
+		assert.deepEqual(await readPreference(preference), { version: 1, value: false });
+		if (label === "Issues") {
+			assert.equal(Boolean(changedIssue()), false);
+			assert.equal(Boolean(screen.queryByText(/1 issue/)), false);
+		}
+		if (label === "Pull requests") {
+			assert.equal(Boolean(changedPr()), false);
+			assert.equal(Boolean(screen.queryByText(/2 PRs/)), false);
+			assert.equal(Boolean(repo.queryByRole("region", { name: "Details: team/public · PR #7" })), false);
+			assert.equal(Boolean(repo.queryByRole("button", { name: share })), false);
+		} else if (label !== "Commits") {
+			assert.equal(details.getAttribute("aria-expanded"), "true");
+		}
+		await user.click(control);
+		await waitFor(() => assert.equal(Boolean(visible()), true));
+		assert.deepEqual(await readPreference(preference), { version: 1, value: true });
+		if (label === "Issues") assert.equal(Boolean(changedIssue()), true);
+		if (label === "Pull requests") assert.equal(Boolean(changedPr()), true);
+	}
+	for (const [label] of checks) await user.click(display.getByRole("checkbox", { name: label }));
+	await screen.findByText(/Stars, issues, pull requests and commits are hidden/);
+	assert.equal(screen.queryByText("30-day history unavailable"), null);
+	assert.equal(Boolean(privateRepo.queryByRole("region", { name: "Branch pushes" })), true);
+	assert.equal(Boolean(privateRepo.queryByText("Published releases")), true);
+	assert.equal(
+		log.calls.some(({ method }) => ["configure", "refresh", "connect", "write"].includes(method)),
+		false,
+	);
 });

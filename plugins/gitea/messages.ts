@@ -77,9 +77,17 @@ export const messages = giteaPlugin.messages({
 		work: "Last 24 hours",
 		more: (count: number) => `Show ${count} more`,
 		less: "Show fewer",
-		totals: (issues: number, pulls: number) =>
-			`${issues} ${issues === 1 ? "issue" : "issues"} · ${pulls} ${pulls === 1 ? "PR" : "PRs"}`,
-		table: (name: string) => `Recent issues and pull requests in ${name} · last 24 hours`,
+		issueCount: (n: number) => `${n} ${n === 1 ? "issue" : "issues"}`,
+		pullCount: (n: number) => `${n} ${n === 1 ? "PR" : "PRs"}`,
+		itemList: (name: string) => `Recent work in ${name} · last 24 hours`,
+		display: "Activity display",
+		displayNote:
+			"These preferences change what you see. Pushes and releases stay visible, and shared tracking stays the same.",
+		showIssues: "Issues",
+		showPulls: "Pull requests",
+		showCommits: "Commits",
+		allHidden:
+			"Stars, issues, pull requests and commits are hidden in your preferences. Pushes and releases are still shown when available.",
 		activity: (age: string) => `Activity ${age} ago`,
 		ageMinutes: (n: number) => `${n}m`,
 		ageHours: (n: number) => `${n}h`,

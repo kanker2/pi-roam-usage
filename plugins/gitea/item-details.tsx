@@ -1,9 +1,10 @@
 import { Button } from "@earendil-works/elanor-react";
 import { BACKGROUND_CONTEXT, type Context, withAbortSignal } from "@earendil-works/pi-roam/v1";
-import { CodeText, ErrorLine, type Held, RowNote, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { ErrorLine, type Held, RowNote, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { type ReactNode, useCallback, useEffect, useId, useState } from "react";
 import { LoadingStatus } from "../../shared/loading-status/loading-status.tsx";
 import { DIFF_BYTES, DIFF_LINES, type DiffTarget, type ItemDetails, type Selection, type Tracker } from "./contract.ts";
+import { DiffText } from "./diff-text.tsx";
 import { messages } from "./messages.ts";
 import styles from "./tracker.module.css";
 
@@ -295,11 +296,7 @@ export function DiffPreview({
 			) : read.value ? (
 				// biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard users must be able to scroll the read-only code viewport.
 				<section aria-label={t("diffCode")} tabIndex={0} data-selectable="" className={styles.diffCode}>
-					<pre>
-						<code>
-							<CodeText code={read.value} language="diff" />
-						</code>
-					</pre>
+					<DiffText raw={read.value} />
 				</section>
 			) : (
 				<RowNote>{t("emptyDiff")}</RowNote>

@@ -21,6 +21,7 @@ const exportsByPlugin: Readonly<Record<string, readonly string[]>> = {
 		"EditorWhitespacePreference",
 		"EditorLineWrapPreference",
 	],
+	gitea: ["GiteaStarsPreference", "GiteaIssuesPreference", "GiteaPullsPreference", "GiteaCommitsPreference"],
 	goals: ["GoalsPanePreference"],
 	hydra: ["HydraPanePreference", "HydraTimeframePreference"],
 	notify: [

@@ -5,9 +5,16 @@ import { join } from "node:path";
 import { it } from "node:test";
 import { BACKGROUND_CONTEXT as context, type KindName, until } from "@earendil-works/pi-roam/v1";
 import { OneThing } from "@earendil-works/pi-roam/v1/server";
+import { Preferences } from "@earendil-works/pi-roam/v1/server/preferences";
 import { owner, person, testServer, within } from "@earendil-works/pi-roam/v1/testing";
 import { stagePlugin } from "../../../scripts/lib/stage-plugin.ts";
-import { Tracker } from "../contract.ts";
+import {
+	GiteaCommitsPreference,
+	GiteaIssuesPreference,
+	GiteaPullsPreference,
+	GiteaStarsPreference,
+	Tracker,
+} from "../contract.ts";
 
 it("exercises the native tracker RPC, redacts the sealed token, and checks anonymous sharing", async (test) => {
 	const dir = await mkdtemp(join(tmpdir(), "gitea-server-"));
@@ -15,6 +22,10 @@ it("exercises the native tracker RPC, redacts the sealed token, and checks anony
 	await stagePlugin(dir, "gitea");
 	const server = await testServer({ plugins: [dir] }, context);
 	test.after(() => server.close(context));
+	const preferences = (await server.host.registry(Preferences, context)).value;
+	for (const { name } of [GiteaStarsPreference, GiteaIssuesPreference, GiteaPullsPreference, GiteaCommitsPreference]) {
+		assert.equal(preferences.get(name)?.value.default, true);
+	}
 	const origin = "https://gitea.local";
 	const token = "fixture-not-a-real-token";
 	const stamp = new Date().toISOString();
