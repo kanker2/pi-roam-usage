@@ -104,7 +104,7 @@
     },
     "plugins/hydra": {
       "name": "pi-roam-hydra",
-      "version": "0.3.3",
+      "version": "0.3.4",
       "devDependencies": {
         "@earendil-works/pi-roam": "^1.11.0",
       },

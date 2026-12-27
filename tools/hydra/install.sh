@@ -12,6 +12,7 @@ bindir=/usr/local/lib
 unitdir=/etc/systemd/system
 vardir=/var/lib
 rundir=/run
+selinux_enforce=/sys/fs/selinux/enforce
 bin=$bindir/pi-hydra
 linkhome=$vardir/pi-hydra-link
 workhome=$vardir/pi-hydra
@@ -262,6 +263,28 @@ valid_release() (
             [ "$(stat -c '%u %a %h' -- "$bin/$vr/$vf")" = "$root_uid $vm 1" ] || return 1
     done
     [ -z "$run_name" ] || custom_unit "$bin/$vr/$env_service" check
+)
+entrypoint_labels() (
+    [ "$1" != - ] && [ -e "$selinux_enforce" ] || return 0
+    valid_release "$1" || return 1
+    # Fedora's lib_t is for library files, not systemd entrypoints. Use
+    # the standard executable type on these two verified files only. Do
+    # not replace a site-specific domain label or change the system policy.
+    for entry in pi-roam-hydra run-env; do
+        executable=$canonical_bin/$1/$entry
+        context=$(stat -c %C -- "$executable") || return 1
+        IFS=: read -r _ _ type _ <<CONTEXT
+$context
+CONTEXT
+        [ -n "$type" ] || return 1
+        if [ "$type" = lib_t ]; then printf '%s\n' "$entry"; fi
+    done
+)
+label_entrypoints() (
+    for entry in $2; do
+        executable=$canonical_bin/$1/$entry
+        chcon -h -t bin_t -- "$executable" && sync "$executable" || return 1
+    done
 )
 pointer() {
     if ! exists "$bin/$1"; then printf '%s\n' -; return; fi
@@ -680,6 +703,9 @@ restore() (
     [ "$old" = - ] || valid_release "$old" || return 1
     [ "$oldprev" = - ] || valid_release "$oldprev" || return 1
     case $bl$bs$al$as in [01][01][01][01]) :;; *) return 1;; esac
+    if ! { labels=$(entrypoint_labels "$old") && label_entrypoints "$old" "$labels"; }; then
+        printf '%s\n' 'Hydra: could not repair SELinux labels on the previous release during recovery.' >&2
+    fi
     stop_units || return 1
     if [ -n "$original" ]; then
         [ -n "$destination" ] && { [ "$old_receipt" = yes ] || hex "$old_receipt" 64; } || return 1
@@ -849,9 +875,24 @@ case $action in
         new=-; next_previous=-;;
 esac
 
+label_error='Could not set the SELinux executable labels. Check the installed file contexts and chcon.'
+labels=$(entrypoint_labels "$new") || fail "$label_error"
+label_restart=no
+if exists "$bin/.label-restart"; then
+    private_file "$bin/.label-restart" && [ "$(cat "$bin/.label-restart")" = yes ] || fail 'Invalid SELinux restart marker.'
+    label_restart=yes
+fi
+if [ "$new" = "$current" ] && [ -n "$labels" ] && [ "$label_restart" = no ]; then
+    # Relabelling does not change the domain of a process already running.
+    # Keep restart intent separate from the activation journal: if chcon
+    # fails we must still be able to roll back or uninstall without it.
+    write_metadata .label-restart yes
+    label_restart=yes
+fi
+label_entrypoints "$new" "$labels" || fail "$label_error"
 bl=$old_bl; bs=$old_bs; al=$old_al; as=$old_as
 case $action in pair) bl=1; bs=1; al=1; as=1;; uninstall) bl=0; bs=0; al=0; as=0;; esac
-if [ "$new $bl $bs $al $as $needs_ticket" != "$current $old_bl $old_bs $old_al $old_as no" ]; then
+if [ "$new $bl $bs $al $as $needs_ticket" != "$current $old_bl $old_bs $old_al $old_as no" ] || [ "$label_restart" = yes ]; then
     write_metadata .transaction "$current $previous $old_bl $old_bs $old_al $old_as$route_change"
     transaction=yes
     stop_units || fail 'Could not stop the old Hydra deployment.'
@@ -875,6 +916,7 @@ if [ "$new $bl $bs $al $as $needs_ticket" != "$current $old_bl $old_bs $old_al $
         fi
     fi
     configure "$new" "$next_previous" "$bl" "$bs" && start_units "$al" "$as" || fail 'Could not activate Hydra.'
+    if [ "$label_restart" = yes ]; then rm -- "$bin/.label-restart" && sync "$bin"; fi
     clear_transaction
     transaction=no
     if [ -n "$route_change" ]; then link_file clean; fi

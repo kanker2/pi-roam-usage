@@ -62,6 +62,8 @@ sh install.sh uninstall
 - If activation fails, the installer tries to restore the previous release and unit state. If interrupted, the next invocation with a verified installer tries to restore that state before continuing. Activation checks local systemd state; a running service does not establish that the parent is reachable. Check the machine in Pi Roam after maintenance.
 - `uninstall` removes the managed units and binaries. Close active pi-env sessions and kept terminals first. It retains the execution and link accounts, their homes, and the ownership and enrolment records under `/usr/local/lib/pi-hydra`. A later install for the same parent and slot uses the retained key. To revoke access, remove the machine pairing at the parent as a separate step.
 
+On SELinux hosts, the installer corrects `lib_t` on the selected release’s `pi-roam-hydra` and `run-env` executables to `bin_t`. It does not change system policy, SELinux enforcement or other file types. A full SELinux relabel can restore the library label. If that happens, run `upgrade` again from the current verified bundle to repair the labels and restart the link.
+
 The installer refuses pre-existing Hydra services or managed accounts it cannot identify as its own, including installs from the earlier preview. It does not adopt them. Back up `/var/lib/pi-hydra-link` and `/var/lib/pi-hydra` with their owners and modes, then arrange a manual migration or enrol a clean host. Do not remove the accounts or homes in response to a conflict message. Restrict access to backups of the link home: it contains the private machine key and may contain a current invitation.
 
 ## Share the download check with native provisioning
