@@ -249,6 +249,15 @@
 	grid-area: text;
 	min-inline-size: 0;
 }
+.commitTitle {
+	display: grid;
+	grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+	column-gap: var(--gap);
+}
+.commitTitle > * {
+	min-inline-size: 0;
+	overflow-wrap: anywhere;
+}
 .revision {
 	font-weight: normal;
 }

@@ -95,6 +95,7 @@ async function mount(
 		readDiff?: (args: DiffTarget) => Promise<string>;
 		shot?: boolean;
 		withDisplay?: boolean;
+		longCommit?: boolean;
 	} = {},
 ) {
 	const now = Date.now();
@@ -164,7 +165,14 @@ async function mount(
 			],
 			commits: {
 				branch: "main",
-				rows: [{ sha, author: "alex", title: "Bound refresh requests", at: now - 60_000 }],
+				rows: [
+					{
+						sha,
+						author: "alex",
+						title: options.longCommit ? `${longTitle} ${"unbroken".repeat(18)}` : "Bound refresh requests",
+						at: now - 60_000,
+					},
+				],
 			},
 			pushes: {
 				rows: [{ id: 8, branch: "feature/retry", author: "alex", at: now - 120_000, count: 4 }],
@@ -682,6 +690,44 @@ it("reads private details and native diff only on request, preserving focus in f
 	await waitFor(() => assert.equal(detail.isConnected, false));
 	await inside.findByRole("region", { name: "Unified diff text" });
 	assert.deepEqual(diffs.at(-1), { binding: "initial-binding", repo: "team/private", commit: sha });
+});
+
+it("keeps wrapped commit text beside the hash and activates its icon", async (test) => {
+	const { screen, user, behavior, diffs } = await mount(test, { longCommit: true });
+	const repo = await screen.findByRole("region", { name: "team/private" });
+	const button = within(repo).getByRole("button", { name: `Diff for commit ${sha.slice(0, 10)}` });
+	const link = within(repo).getByRole("link", { name: new RegExp(`^${sha.slice(0, 10)} `) });
+	const hash = link.querySelector("code")!;
+	const message = link.querySelector("span")!;
+	assert.equal(button.title, "View diff");
+	assert.equal(button.textContent, "");
+	assert.ok(button.querySelector('svg[aria-hidden="true"]'));
+	for (const viewport of [
+		{ ...DESKTOP, width: 720, height: 780 },
+		{ ...PHONE, height: 1080 },
+	]) {
+		for (const scheme of ["light", "dark"] as const) {
+			await behavior.setViewport(viewport, scheme);
+			assert.ok(message.getBoundingClientRect().left >= hash.getBoundingClientRect().right);
+			assert.ok(message.getBoundingClientRect().height > Number.parseFloat(getComputedStyle(message).lineHeight));
+			assert.ok(link.scrollWidth <= link.clientWidth + 1);
+			assert.ok(repo.scrollWidth <= repo.clientWidth + 1);
+			assert.ok(button.getBoundingClientRect().width >= 24);
+			assert.ok(button.getBoundingClientRect().height >= 24);
+		}
+	}
+	link.focus();
+	await user.tab();
+	assert.ok(document.activeElement === button);
+	await user.keyboard("{Enter}");
+	await within(repo).findByRole("region", { name: "Unified diff text" });
+	assert.ok(document.activeElement === button);
+	assert.equal(button.getAttribute("aria-expanded"), "true");
+	assert.equal(button.title, "Hide diff");
+	assert.deepEqual(diffs.at(-1), { binding: "initial-binding", repo: "team/private", commit: sha });
+	await user.keyboard("{Enter}");
+	assert.equal(button.getAttribute("aria-expanded"), "false");
+	assert.ok(document.activeElement === button);
 });
 
 it("ignores late detail and diff results after changing items or losing repository access", async (test) => {
