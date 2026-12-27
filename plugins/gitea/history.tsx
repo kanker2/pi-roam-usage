@@ -1,5 +1,5 @@
 import { useMessages } from "@earendil-works/pi-roam/v1/web";
-import { Fragment, memo } from "react";
+import { type CSSProperties, memo } from "react";
 import { SparklineInspector } from "../../shared/sparkline/inspector.tsx";
 import { sparklinePath } from "../../shared/sparkline/path.ts";
 import { Sparkline } from "../../shared/sparkline/sparkline.tsx";
@@ -26,7 +26,7 @@ export const History = memo(function History({
 	if (!available.length) return <small>{t("historyUnavailable")}</small>;
 	const peak = Math.max(1, ...days.flatMap((day) => [day.issues ?? 0, day.pulls ?? 0]));
 	return (
-		<div className={styles.charts}>
+		<div className={styles.charts} style={{ "--metrics": available.length } as CSSProperties}>
 			<small>{t("history")}</small>
 			{available.map((key) => {
 				const series = days.map((day) => (key === "stars" && !day.observed ? null : day[key]));
@@ -42,9 +42,9 @@ export const History = memo(function History({
 				const label = t(key === "stars" ? "stars" : key === "issues" ? "openedIssues" : "openedPulls");
 				const summary = `${label}: ${total ?? "—"} · ${t("scale", min, max)}`;
 				return (
-					<Fragment key={key}>
+					<div key={key} className={styles.metric}>
 						<div className={styles.reading}>
-							<span>{label}</span> <strong>{total == null ? "—" : format.format(total)}</strong>
+							<span>{t(key)}</span> <strong>{total == null ? "—" : format.format(total)}</strong>
 						</div>
 						<SparklineInspector
 							label={t("inspect", name, label)}
@@ -78,7 +78,7 @@ export const History = memo(function History({
 								strokePath={sparklinePath(series, width, height, { min, max })}
 							/>
 						</SparklineInspector>
-					</Fragment>
+					</div>
 				);
 			})}
 		</div>

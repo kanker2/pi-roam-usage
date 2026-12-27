@@ -1,5 +1,5 @@
 import { Button, Field, IconButton, Input, TextArea } from "@earendil-works/elanor-react";
-import { type Context, defineFacet, type SessionId, Translations } from "@earendil-works/pi-roam/v1";
+import { type Context, defineFacet, Translations } from "@earendil-works/pi-roam/v1";
 import {
 	CheckRow,
 	type Command,
@@ -66,14 +66,13 @@ function Commands({ open }: SideCommandsProps<undefined>) {
 }
 
 const NO_READ = [] as const;
-const pendingDrafts = new Map<SessionId, Set<symbol>>();
 // Tab name reporters run for background tabs without mounting the Tracker dashboard.
 function PaneCloseWatcher({ session }: SideTabNameProps<undefined>) {
 	const tabs = useSessionTabs();
 	const hold = useHeld(GiteaPaneClose, tabs ? { session } : undefined, NO_READ);
 	const read = hold.kind === "ready" ? hold.held.can.read : undefined;
 	useEvents(read?.requested, () => {
-		if (!tabs || pendingDrafts.get(session)?.size) return;
+		if (!tabs) return;
 		const ids = closableSidePaneIds(tabs.views, GiteaPane.part);
 		if (ids.length > 0) tabs.close(ids);
 	});
@@ -213,8 +212,8 @@ export function Dashboard({ client, state, target }: Props & { target?: SendTarg
 				<strong>{t("work")}</strong>
 				{totals && <span>{totals}</span>}
 				<output>
-					{state.last ? t("checked", stamp(state.last)) : null}
-					{origin && !state.settings.enabled ? `${state.last ? " · " : ""}${t("paused")}` : null}
+					{pending ? t("checking") : state.last ? t("checked", stamp(state.last)) : null}
+					{origin && !state.settings.enabled ? `${pending || state.last ? " · " : ""}${t("paused")}` : null}
 				</output>
 				<IconButton
 					aria-label={t("refresh")}
@@ -241,13 +240,6 @@ export function Dashboard({ client, state, target }: Props & { target?: SendTarg
 					<SettingsIcon />
 				</IconButton>
 			</div>
-			{origin && (
-				<div className={styles.tools}>
-					<RowNote>{t("connected", state.account, origin)}</RowNote>
-					<RepositoryActions client={client} state={state} origin={origin} session={target?.session} />
-				</div>
-			)}
-			<LoadingStatus label={pending ? t("checking") : undefined} />
 			<ErrorLine text={action.error} />
 			{rateLimited && <RowNote>{t("rateLimit", stamp(state.rateUntil))}</RowNote>}
 			{origin && state.failed.length > 0 && <ErrorLine text={t("failed", state.failed.join(", "))} />}
@@ -813,12 +805,7 @@ type Proposal = {
 const writeLabels = { create: "createRepo", fork: "forkRepo", edit: "editRepo" } as const;
 const writeConsequences = { create: "createConsequence", fork: "forkConsequence", edit: "editConsequence" } as const;
 
-function RepositoryActions({
-	client,
-	state,
-	origin,
-	session,
-}: Props & { origin: string; session?: SessionId | undefined }) {
+function RepositoryActions({ client, state, origin }: Props & { origin: string }) {
 	const { t } = useMessages(messages);
 	const [kind, setKind] = useState<WriteKind>();
 	const [owner, setOwner] = useState(state.account);
@@ -845,17 +832,6 @@ function RepositoryActions({
 		else if (wasEditing.current) trigger.current?.focus();
 		wasEditing.current = Boolean(kind);
 	}, [kind]);
-	const [draftId] = useState(() => Symbol("Gitea write draft"));
-	useLayoutEffect(() => {
-		if (!session || !kind) return;
-		const drafts = pendingDrafts.get(session) ?? new Set<symbol>();
-		drafts.add(draftId);
-		pendingDrafts.set(session, drafts);
-		return () => {
-			drafts.delete(draftId);
-			if (!drafts.size) pendingDrafts.delete(session);
-		};
-	}, [session, kind, draftId]);
 	const closeDraft = () => {
 		setKind(undefined);
 		setBaseline(undefined);
@@ -925,7 +901,8 @@ function RepositoryActions({
 	};
 	if (!state.binding) return null;
 	return (
-		<>
+		<section className={styles.form} aria-label={t("repositoryActions")}>
+			<RowNote>{t("repositoryActionsNote", state.account)}</RowNote>
 			<div className={styles.actions} hidden={Boolean(kind)}>
 				<Menu.Root
 					onOpenChangeComplete={(open) => {
@@ -1086,7 +1063,7 @@ function RepositoryActions({
 					</dl>
 				</ConfirmSheet>
 			)}
-		</>
+		</section>
 	);
 }
 
@@ -1190,6 +1167,7 @@ function Preferences({ client, state }: Props) {
 					)}
 				</div>
 			</form>
+			{origin && <RepositoryActions client={client} state={state} origin={origin} />}
 			{origin && <TrackingPreferences client={client} state={state} />}
 			{origin && replacement && (
 				<ConfirmSheet

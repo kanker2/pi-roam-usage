@@ -6,12 +6,12 @@ Open the session pane when a Pi owner asks to review activity on their Gitea ins
 
 Inspect `api("rcarmo__gitea")` in Code Mode. Use `rcarmo__gitea__pane__open({})` to request the side pane in this session. Its acknowledgement is `{ opened: true }`. Opening does not refresh Gitea and does not grant access to data in the pane.
 
-Use `rcarmo__gitea__pane__close({})` when asked to close the pane. `{ requested: true }` acknowledges the request; it does not confirm that a viewer closed a tab. An active write draft or confirmation can block a close request. Closing the pane leaves scheduled checks running.
+Use `rcarmo__gitea__pane__close({})` when asked to close the pane. `{ requested: true }` acknowledges the request; it does not confirm that a viewer closed a tab. Repository write drafts live in preferences, not the pane, so a close request does not affect them. Closing the pane leaves scheduled checks running.
 
 ## Ask an owner to act in the UI
 
 Direct the owner to the tracker’s preferences gear, then **Activity display**, to show or hide Stars, Issues, Pull requests and Commits. The options leave scheduled tracking and the separate branch-push feed unchanged. The agent has no tool for this preference section.
 
-Only a Pi owner can configure the HTTPS instance and access token, select repositories, read tracker data, run a refresh or review and confirm a repository write. Direct them to **Your preferences → Gitea Tracker** for connection and tracking settings, **Details** for an issue or pull request, and **View diff** for a pull request or commit. The user can also open **Repository actions** to draft a create, fork or metadata edit. Never ask for a token or private repository contents in the conversation. The pane does not expose a private read tool, a comment tool or a Git push tool.
+Only a Pi owner can configure the HTTPS instance and access token, select repositories, read tracker data, run a refresh or review and confirm a repository write. Direct them to **Your preferences → Gitea Tracker** for connection and tracking settings, **Details** for an issue or pull request, and **View diff** for a pull request or commit. The owner can also open **Repository actions** in the same preferences to draft a create, fork or metadata edit. Never ask for a token or private repository contents in the conversation. The pane does not expose a private read tool, a comment tool or a Git push tool.
 
 To discuss a particular item, ask an owner with Send permission to choose **Send to Agent** on a visible issue or pull request and review its URL. The tracker allows sharing only after a recent public observation and a fresh anonymous check of the repository and item. Respect a missing action or a rejected send. A shared URL grants no additional access or authority to write to Gitea.

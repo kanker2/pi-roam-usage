@@ -89,6 +89,7 @@ async function mount(
 		preferences?: boolean;
 		connected?: boolean;
 		check?: () => Promise<boolean>;
+		refresh?: () => Promise<boolean>;
 		beforeWrite?: () => Promise<void>;
 		closeRequests?: boolean;
 		readDetails?: (args: Selection) => Promise<ItemDetails>;
@@ -270,7 +271,7 @@ async function mount(
 									snapshot: self.derive([cell], ([value]) => value),
 									discover: async () => ["team/new"],
 									configure: async () => true,
-									refresh: async () => true,
+									refresh: async () => options.refresh?.() ?? true,
 									connect: async (args) => {
 										connections.push(args);
 										cell.set({ ...snapshot, customCa: args.allowInsecureTls });
@@ -354,6 +355,20 @@ async function mount(
 	};
 }
 
+async function pick(
+	page: Pick<Awaited<ReturnType<typeof mount>>, "screen" | "user">,
+	field: HTMLElement,
+	name: string,
+) {
+	// Tracked repositories are also listed by the tracking picker in preferences; choose the dropdown's option.
+	const before = page.screen.queryAllByRole("option", { name });
+	await page.user.click(field);
+	const option = await waitFor(
+		() => page.screen.getAllByRole("option", { name }).find((node) => !before.includes(node)) ?? assert.fail(),
+	);
+	await page.user.click(option);
+}
+
 async function openAction(page: Pick<Awaited<ReturnType<typeof mount>>, "screen" | "user">, name: string) {
 	const trigger = await page.screen.findByRole("button", { name: "Repository actions" });
 	await page.user.click(trigger);
@@ -387,7 +402,7 @@ it("uses a write-only token and validates the instance origin before connecting"
 
 it("previews a private create, cancels and submits once while preserving a draft across theme changes", async (test) => {
 	const gate = Promise.withResolvers<void>();
-	const { screen, user, behavior, writes } = await mount(test, { beforeWrite: () => gate.promise });
+	const { screen, user, behavior, writes } = await mount(test, { preferences: true, beforeWrite: () => gate.promise });
 	const start = await screen.findByRole("button", { name: "Repository actions" });
 	start.focus();
 	await user.keyboard("{Enter}");
@@ -472,18 +487,16 @@ it("prevents dispatch when the reviewed snapshot closes during a public visibili
 	} finally {
 		gate.resolve(true);
 	}
-	await screen.findByText(/Connected as rui · https:\/\/different.example/);
+	await waitFor(() => assert.equal(screen.queryByRole("region", { name: "team/public" }), null));
 	// Let the outbound check settle on the browser before verifying it did not queue a message.
 	await loaded();
 	assert.deepEqual(sends, []);
 });
 
 it("uses a tracked fork source and never submits a review for a replaced connection", async (test) => {
-	const { screen, user, writes, snapshot, replace } = await mount(test);
+	const { screen, user, writes, snapshot, replace } = await mount(test, { preferences: true });
 	await openAction({ screen, user }, "Fork repository");
-	const fields = screen.getByRole("combobox", { name: /^Source repository/ });
-	await user.click(fields);
-	await user.click(await screen.findByRole("option", { name: "team/private" }));
+	await pick({ screen, user }, screen.getByRole("combobox", { name: /^Source repository/ }), "team/private");
 	await user.type(screen.getByLabelText("Repository name"), "forked");
 	await user.click(screen.getByRole("button", { name: "Review changes" }));
 	const review = await screen.findByRole("button", { name: "Confirm: Fork repository" });
@@ -498,6 +511,7 @@ it("uses a tracked fork source and never submits a review for a replaced connect
 
 it("keeps the fixed edit destination and captured baseline on a refused write", async (test) => {
 	const { screen, user, writes, snapshot, replace } = await mount(test, {
+		preferences: true,
 		beforeWrite: async () => {
 			throw new PluginError("rcarmo.gitea.metadata-conflict", "Repository metadata changed", {
 				message: messages.message("editConflict"),
@@ -505,8 +519,7 @@ it("keeps the fixed edit destination and captured baseline on a refused write", 
 		},
 	});
 	await openAction({ screen, user }, "Edit repository metadata");
-	await user.click(screen.getByRole("combobox", { name: /^Repository/ }));
-	await user.click(await screen.findByRole("option", { name: "team/public" }));
+	await pick({ screen, user }, screen.getByRole("combobox", { name: /^Repository/ }), "team/public");
 	const description = await screen.findByLabelText<HTMLTextAreaElement>("Description");
 	await user.clear(description);
 	await user.type(description, "My draft");
@@ -555,19 +568,42 @@ it("does not send if the live anonymous public-access check refuses", async (tes
 	assert.deepEqual(sends, []);
 });
 
-it("does not apply an agent close request to an active repository draft", async (test) => {
-	const { screen, user, attemptClose, closed, id, loaded } = await mount(test, { closeRequests: true });
+it("closes the pane on an agent request and keeps repository actions out of it", async (test) => {
+	const { screen, attemptClose, closed, id } = await mount(test, { closeRequests: true });
 	await waitFor(() => assert.ok(document.querySelector("[data-close-ready]")));
-	const create = await openAction({ screen, user }, "Create repository");
-	await user.type(screen.getByLabelText("Repository name"), "not-saved");
-	attemptClose();
-	await loaded();
-	assert.deepEqual(closed, []);
-	assert.equal(screen.getByLabelText<HTMLInputElement>("Repository name").value, "not-saved");
-	await user.click(screen.getByRole("button", { name: "Cancel" }));
-	await waitFor(() => assert.ok(document.activeElement === create));
+	await screen.findByRole("region", { name: "team/public" });
+	assert.equal(screen.queryByRole("button", { name: "Repository actions" }), null);
+	assert.equal(screen.queryByText(/Connected as/), null);
 	attemptClose();
 	await waitFor(() => assert.deepEqual(closed, [[id]]));
+});
+
+it("uses GitHub Tracker's toolbar and shows refresh state in its status", async (test) => {
+	const gate = Promise.withResolvers<boolean>();
+	const { screen, user } = await mount(test, { refresh: () => gate.promise });
+	const refresh = await screen.findByRole("button", { name: "Refresh now" });
+	const bar = refresh.parentElement!;
+	const status = bar.querySelector("output")!;
+	assert.deepEqual(
+		[...bar.children].map((node) => node.tagName),
+		["STRONG", "SPAN", "OUTPUT", "BUTTON", "BUTTON"],
+	);
+	assert.equal(bar.querySelector("strong")?.textContent, "Last 24 hours");
+	assert.match(status.textContent, /^Checked /);
+	assert.equal(getComputedStyle(bar).fontSize, "14px");
+	for (const part of bar.querySelectorAll("strong, span, output"))
+		assert.equal(getComputedStyle(part).fontSize, "14px");
+	// No separate status row or tools block sits between the toolbar and the list.
+	const topLevel = () => [...bar.parentElement!.children].map((node) => node.tagName);
+	assert.deepEqual(topLevel(), ["DIV", "DIV"]);
+	try {
+		await user.click(refresh);
+		await waitFor(() => assert.equal(status.textContent, "Refreshing…"));
+		assert.deepEqual(topLevel(), ["DIV", "DIV"]);
+	} finally {
+		gate.resolve(true);
+	}
+	await waitFor(() => assert.match(status.textContent, /^Checked /));
 });
 
 it("warns before replacing a connection and preserves the form when cancelled", async (test) => {
@@ -767,7 +803,10 @@ it("ignores late detail and diff results after changing items or losing reposito
 it("aligns activity at 720px and on a phone in both schemes", async (test) => {
 	const { screen, behavior, user } = await mount(test, { shot: true });
 	const gear = await screen.findByRole("button", { name: "Gitea Tracker preferences" });
-	assert.equal(gear.getAttribute("title"), "Gitea Tracker preferences — charts and activity display");
+	assert.equal(
+		gear.getAttribute("title"),
+		"Gitea Tracker preferences — activity display, connection and repository actions",
+	);
 	const repository = screen.getByRole("region", { name: "team/public" });
 	const row = within(repository);
 	const privateRepo = screen.getByRole("region", { name: "team/private" });
@@ -793,9 +832,10 @@ it("aligns activity at 720px and on a phone in both schemes", async (test) => {
 	for (const viewport of [wide, phone]) {
 		for (const scheme of ["light", "dark"] as const) {
 			await behavior.setViewport(viewport, scheme);
-			assert.ok(fontSize(repoHeading) > fontSize(commits));
-			assert.equal(fontSize(commits), fontSize(title));
+			// GitHub Tracker's hierarchy: heading and titles at pane size, labels and metadata smaller.
+			assert.equal(fontSize(repoHeading), fontSize(title));
 			assert.ok(fontSize(title) > fontSize(meta));
+			assert.equal(fontSize(commits), fontSize(meta));
 			assert.equal(fontSize(meta), fontSize(ageOf(title)));
 			assert.ok(number.getBoundingClientRect().right <= title.getBoundingClientRect().left);
 			assert.ok(meta.getBoundingClientRect().top >= title.getBoundingClientRect().bottom);
@@ -810,6 +850,10 @@ it("aligns activity at 720px and on a phone in both schemes", async (test) => {
 				assert.ok(details.getBoundingClientRect().left >= title.getBoundingClientRect().right);
 				assert.equal(commits.getBoundingClientRect().top, pushes.getBoundingClientRect().top);
 			}
+			// GitHub Tracker's chart layout: the daily metrics sit side by side in one row.
+			const charts = row.getAllByRole("slider").map((chart) => chart.getBoundingClientRect().top);
+			assert.equal(charts.length, 3);
+			assert.ok(charts.every((top) => Math.abs(top - charts[0]!) <= 1));
 			noOverflow(repository);
 			noOverflow(privateRepo);
 			await saveSnapshot("pane", viewport.width, scheme);

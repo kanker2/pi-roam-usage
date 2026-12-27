@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.2.6] - 2026-12-28
+
+- Match GitHub Tracker's pane header: the toolbar shows the title, totals, refresh status, **Refresh now** and the preferences gear in the same order and type. The status reads **Refreshing…** during a check instead of a separate row.
+- Lay out the 30-day charts side by side as in GitHub Tracker, and use its heading and row type sizes.
+- Move the connection note and **Repository actions** (create, fork and edit, with the same review and confirmation) into Gitea Tracker preferences.
+
 ## [0.2.5] - 2026-12-27
 
 - Keep the commit diff icon in its own column beside the hash instead of wrapping it below the commit in narrow panes.

@@ -2,7 +2,7 @@
 
 Choose **+ → Gitea Tracker** in a session to see recent issues, pull requests, commits, branch pushes and releases from tracked repositories on a self-hosted Gitea instance. Pi owners can inspect changes, track repositories and review repository writes.
 
-[![Tracked repositories with issue and pull request status, daily charts, commits, branch pushes, releases and repository actions.](https://rcarmo.github.io/pi-roam-plugins/assets/screenshots/gitea-pane.png)](https://rcarmo.github.io/pi-roam-plugins/assets/screenshots/gitea-pane.png)
+[![Tracked repositories with issue and pull request status, daily charts, commits, branch pushes, releases and the refresh toolbar.](https://rcarmo.github.io/pi-roam-plugins/assets/screenshots/gitea-pane.png)](https://rcarmo.github.io/pi-roam-plugins/assets/screenshots/gitea-pane.png)
 
 ## Connect and choose repositories
 
@@ -34,7 +34,7 @@ To choose which charts and activity appear, use the gear in the tracker toolbar 
 - **Pull requests** shows recent PR rows and their header count, and the 30-day series of PRs opened.
 - **Commits** shows the sampled default-branch commit feed and its status. The sample has no 30-day commit total.
 
-Changes apply to open panes and Pi saves them as personal preferences. Turning every option off still shows branch pushes, releases and repository actions where available. These options leave the shared connection, token, repository selection and refresh schedule unchanged.
+Changes apply to open panes and Pi saves them as personal preferences. Turning every option off still shows branch pushes and releases where available. These options leave the shared connection, token, repository selection and refresh schedule unchanged.
 
 ## Inspect an issue or change
 
@@ -46,7 +46,7 @@ Choose the **View diff** icon on a commit, or **View diff** in pull request deta
 
 ## Create, fork or edit a repository
 
-Choose **Repository actions** in the pane:
+Open **Your preferences → Gitea Tracker**, or the gear in the tracker toolbar, and choose **Repository actions** below the connection settings:
 
 - **Create repository** creates a private repository with an optional description.
 - **Fork repository** requests a fork of a tracked repository under the chosen owner and name.
