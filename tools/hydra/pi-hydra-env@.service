@@ -1,5 +1,6 @@
 [Unit]
 Description=Hydra pi-env channel
+RequiresMountsFor=/var /usr/local/lib/pi-hydra
 [Service]
 # Hydra execution account v1
 # A kept pi-env terminal lives beyond the serving daemon. Keep its unit until the holder exits.

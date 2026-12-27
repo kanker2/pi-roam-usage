@@ -268,7 +268,13 @@ exec "$@"
     def assert_deployment(self, release):
         self.assertEqual(os.readlink(self.bin / "current"), release)
         for unit in ("pi-hydra.service", "pi-hydra-env.socket", "pi-hydra-env@.service"):
-            self.assertEqual((self.units / unit).resolve(), (self.bin / release / unit).resolve())
+            fragment = self.units / unit
+            if self.bin == self.bin.resolve():
+                self.assertEqual(fragment.resolve(), (self.bin / release / unit).resolve())
+            else:
+                self.assertFalse(fragment.is_symlink())
+                self.assertEqual(stat.S_IMODE(fragment.stat().st_mode), 0o644)
+                self.assertEqual(fragment.read_bytes(), (self.bin / release / unit).read_bytes())
         self.assertEqual(os.readlink(self.units / "multi-user.target.wants/pi-hydra.service"),
                          str(self.units / "pi-hydra.service"))
         self.assertEqual(os.readlink(self.units / "sockets.target.wants/pi-hydra-env.socket"),
@@ -402,17 +408,37 @@ exec "$@"
         self.run_installer("--user", "work-user")
         first = os.readlink(self.bin / "current")
         self.assert_custom_deployment(first)
-        self.assertEqual(os.readlink(self.units / "pi-hydra.service"), str(self.bin / "current/pi-hydra.service"))
         self.assertEqual(self.bin.resolve(), target / "lib/pi-hydra")
+        # The unit definitions must still be readable when /var has not mounted.
+        hidden = target.with_name("unmounted")
+        target.rename(hidden)
+        try:
+            self.assertFalse(self.bin.exists())
+            self.assertIn("RequiresMountsFor=/var ", (self.units / "pi-hydra.service").read_text())
+            self.assertIn("RequiresMountsFor=/var ", (self.units / "pi-hydra-env@.service").read_text())
+            self.assertTrue((self.units / "sockets.target.wants/pi-hydra-env.socket").is_file())
+            self.assertTrue((self.units / "multi-user.target.wants/pi-hydra.service").is_file())
+        finally:
+            hidden.rename(target)
         self.assertEqual(os.readlink(alias), "../var/usrlocal")
         # A manager can report FragmentPath under the resolved tree. Also exercise the absolute link spelling.
         alias.unlink()
         alias.symlink_to(target)
         self.fake_binary("pi-roam-hydra", "0.1.1")
+        env_unit = self.bundle / "pi-hydra-env@.service"
+        fresh = "# fixture upgrade"
+        env_unit.write_text(env_unit.read_text() + fresh + "\n")
+        self.config(fail_start="pi-hydra.service")
+        failure = self.run_installer("upgrade", code=1)
+        self.assertNotIn("recovery incomplete", failure, failure)
+        self.assert_custom_deployment(first)
+        self.assertNotIn(fresh, (self.units / env_unit.name).read_text())
         self.run_installer("upgrade")
         self.assert_custom_deployment(os.readlink(self.bin / "current"))
+        self.assertIn(fresh, (self.units / env_unit.name).read_text())
         self.run_installer("rollback")
         self.assert_custom_deployment(first)
+        self.assertNotIn(fresh, (self.units / env_unit.name).read_text())
         self.run_installer("uninstall")
         self.assertFalse((self.bin / "current").exists())
         self.assertEqual((self.home / "key").read_bytes(), b"k" * 32)
@@ -432,6 +458,13 @@ exec "$@"
         indirect = target.with_name("indirect")
         indirect.symlink_to(target)
         alias.symlink_to("../var/indirect")
+        self.assertEqual(alias.resolve(), target)
+        self.assertIn("Unsafe or missing system directory", self.run_installer(code=1))
+        self.no_mutation()
+        alias.unlink()
+        # readlink through command substitution without a sentinel would lose the newline.
+        target.with_name("usrlocal\n").symlink_to(target)
+        alias.symlink_to("../var/usrlocal\n")
         self.assertEqual(alias.resolve(), target)
         self.assertIn("Unsafe or missing system directory", self.run_installer(code=1))
         self.no_mutation()

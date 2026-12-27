@@ -51,13 +51,15 @@ trusted_path() (
 # Fedora Atomic-style hosts put /usr/local in the writable /var tree.
 # Allow that one root-owned link, not an arbitrary redirect or symlink chain.
 verified_bindir() (
-    if trusted_path "$bindir"; then printf '%s\n' "$bindir"; return; fi
+    if trusted_path "$bindir"; then printf '%s\n' "$bindir"; return 0; fi
     case $bindir in */usr/local/lib) :;; *) return 1;; esac
     local_alias=${bindir%/lib}
     mutable_local=/var/usrlocal
     trusted_path "${local_alias%/local}" && [ -L "$local_alias" ] &&
         [ "$(stat -c %u -- "$local_alias")" = "$root_uid" ] || return 1
-    case $(readlink -- "$local_alias") in "$mutable_local"|../var/usrlocal) :;; *) return 1;; esac
+    # Keep a sentinel so command substitution cannot strip bytes from the link target.
+    alias_target=$(readlink -n -- "$local_alias" && printf .) || return 1
+    case $alias_target in "$mutable_local".|../var/usrlocal.) :;; *) return 1;; esac
     trusted_path "$mutable_local/lib" && [ "$(readlink -e -- "$bindir")" = "$mutable_local/lib" ] || return 1
     printf '%s\n' "$mutable_local/lib"
 )
@@ -295,6 +297,23 @@ else
     done
 fi
 
+unit_file() {
+    [ ! -L "$1" ] && [ -f "$1" ] && [ "$(stat -c '%u %a %h' -- "$1")" = "$root_uid 644 1" ]
+}
+owned_unit() (
+    name=$1
+    unit=$unitdir/$name
+    ! exists "$unit" && return 0
+    if [ "$canonical_bin" = "$bin" ]; then owned_link "$unit" "$bin/current/$name" || return 1; return 0; fi
+    [ "$managed" = yes ] && unit_file "$unit" || return 1
+    # A transaction interrupted between unit copies can leave either release's
+    # fragment on disk. Accept only exact bytes from a trusted retained release.
+    for source in "$bin"/release.??????????; do
+        case ${source##*/release.} in *[!a-zA-Z0-9]*) continue;; esac
+        root_dir "$source" && unit_file "$source/$name" && cmp -s -- "$source/$name" "$unit" && return 0
+    done
+    return 1
+)
 check_units() (
     paths=$(systemd-analyze unit-paths) || return 1
     cu_ifs=$IFS; IFS='
@@ -304,7 +323,7 @@ check_units() (
         [ "${d#/}" != "$d" ] || return 1
         for name in $unit_names; do
             if [ "$d" = "$unitdir" ]; then
-                owned_link "$d/$name" "$bin/current/$name" || return 1
+                owned_unit "$name" || return 1
             else
                 ! exists "$d/$name" || return 1
             fi
@@ -609,13 +628,31 @@ configure_link() {
         exact_link "$1" "$2" && rm -- "$1" && sync "${1%/*}"
     fi
 }
+configure_unit() (
+    name=$1
+    release=$2
+    unit=$unitdir/$name
+    if [ "$canonical_bin" = "$bin" ]; then
+        enabled=0
+        if [ "$release" != - ]; then enabled=1; fi
+        configure_link "$unit" "$bin/current/$name" "$enabled" || return 1
+        return 0
+    fi
+    # /var can mount after systemd starts loading units on OSTree. Keep these
+    # fragments in /etc; the services themselves declare their mount needs.
+    owned_unit "$name" || return 1
+    if [ "$release" = - ]; then rm -f -- "$unit" && sync "$unitdir" || return 1; return 0; fi
+    source=$bin/$release/$name
+    if unit_file "$unit" && cmp -s -- "$source" "$unit"; then return 0; fi
+    staged=$(mktemp "$unitdir/.pi-hydra-unit.XXXXXXXXXX") || return 1
+    trap 'rm -f -- "$staged"' EXIT
+    install -m 644 -- "$source" "$staged" && sync "$staged" && mv -fT -- "$staged" "$unit" && sync "$unitdir"
+)
 configure() {
-    # Release holds all three units and both binaries. Switching that one
-    # pointer publishes the new files together. Do not daemon-reload a mix.
+    # Keep the transaction until every fragment is installed and the manager
+    # has reloaded. Recovery rewinds both the release pointers and the units.
     set_pointer current "$1" && set_pointer previous "$2" || return 1
-    unit_flag=0
-    if [ "$1" != - ]; then unit_flag=1; fi
-    for cu in $unit_names; do configure_link "$unitdir/$cu" "$bin/current/$cu" "$unit_flag" || return 1; done
+    for cu in $unit_names; do configure_unit "$cu" "$1" || return 1; done
     configure_link "$boot_link" "$unitdir/$link" "$3" &&
         configure_link "$boot_socket" "$unitdir/$env_socket" "$4" && systemctl daemon-reload
 }
