@@ -1,4 +1,3 @@
-import { DifferenceIcon } from "@earendil-works/elanor-icons-react";
 import { Button, Field, IconButton, Input, TextArea } from "@earendil-works/elanor-react";
 import { type Context, defineFacet, type SessionId, Translations } from "@earendil-works/pi-roam/v1";
 import {
@@ -528,7 +527,21 @@ const Repository = memo(function Repository({
 															disabled={!open && rateLimited}
 															onClick={() => onDetail(key)}
 														>
-															<DifferenceIcon size={24} />
+															<svg
+																aria-hidden="true"
+																width="24"
+																height="24"
+																viewBox="0 0 24 24"
+																fill="none"
+																stroke="currentColor"
+																strokeWidth="1.8"
+																strokeLinecap="round"
+																strokeLinejoin="round"
+																focusable="false"
+															>
+																<path d="M6 3.5h8l4 4V20a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z" />
+																<path d="M14 3.5v4h4M8 11h5m-2.5-2.5v5M8 17h5" />
+															</svg>
 														</IconButton>
 													)}
 												</div>
