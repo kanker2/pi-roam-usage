@@ -19,7 +19,7 @@ The reference is the 15,626,489-byte wasm32 Q8 binary from PiClaw commit `95f160
 From the release-tools checkout, with Python 3.11+, Git and curl:
 
 ```sh
-pack=plugins/images/release-source/pack.py
+pack=tools/images-release-source/pack.py
 scratch=$(mktemp -d /tmp/images-source.XXXXXX)
 "$pack" fetch "$scratch/cache" --with-reference
 "$pack" assemble "$scratch/cache" "$scratch/candidate"

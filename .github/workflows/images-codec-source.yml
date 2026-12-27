@@ -33,9 +33,9 @@ jobs:
           set -euo pipefail
           [[ "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 && $(uname -m) == x86_64 ]]
           [[ $(node --version) == v26.15.1 ]]
-          test -z "$(git ls-files -- ':(glob)plugins/images/**' ':(glob,exclude)plugins/images/release-source/**')"
+          test -z "$(git ls-files -- plugins/images)"
           d="$RUNNER_TEMP/images-source"
-          tools="$GITHUB_WORKSPACE/plugins/images/release-source"
+          tools="$GITHUB_WORKSPACE/tools/images-release-source"
           python3 -B "$tools/test_pack.py"
           mkdir -p "$d"/{receipts,bootstrap}
           "$tools/pack.py" fetch "$d/cache" --with-reference

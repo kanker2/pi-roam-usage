@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Run with python3 -B plugins/images/release-source/test_pack.py."""
+"""Run with python3 -B tools/images-release-source/test_pack.py."""
 
 import io
 from pathlib import Path

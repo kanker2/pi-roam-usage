@@ -24,9 +24,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test -z "$(git ls-files -- plugins/images/vendor/raster-codec-scalar.wasm)"
+          test -z "$(git ls-files -- plugins/images)"
           d="$RUNNER_TEMP/images-source"
-          tools="$GITHUB_WORKSPACE/plugins/images/release-source"
+          tools="$GITHUB_WORKSPACE/tools/images-release-source"
           mkdir -p "$d"/{receipts,bootstrap}
           "$tools/pack.py" fetch "$d/cache" --with-reference
           "$tools/pack.py" assemble "$d/cache" "$d/candidate"
