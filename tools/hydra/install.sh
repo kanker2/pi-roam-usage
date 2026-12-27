@@ -48,6 +48,19 @@ trusted_path() (
     done
     root_dir /
 )
+# Fedora Atomic-style hosts put /usr/local in the writable /var tree.
+# Allow that one root-owned link, not an arbitrary redirect or symlink chain.
+verified_bindir() (
+    if trusted_path "$bindir"; then printf '%s\n' "$bindir"; return; fi
+    case $bindir in */usr/local/lib) :;; *) return 1;; esac
+    local_alias=${bindir%/lib}
+    mutable_local=/var/usrlocal
+    trusted_path "${local_alias%/local}" && [ -L "$local_alias" ] &&
+        [ "$(stat -c %u -- "$local_alias")" = "$root_uid" ] || return 1
+    case $(readlink -- "$local_alias") in "$mutable_local"|../var/usrlocal) :;; *) return 1;; esac
+    trusted_path "$mutable_local/lib" && [ "$(readlink -e -- "$bindir")" = "$mutable_local/lib" ] || return 1
+    printf '%s\n' "$mutable_local/lib"
+)
 exact_link() { [ -L "$1" ] && [ "$(readlink -- "$1")" = "$2" ]; }
 owned_link() { ! exists "$1" || { [ "$managed" = yes ] && exact_link "$1" "$2"; }; }
 
@@ -82,7 +95,9 @@ esac
 version=$(systemctl show --property=Version --value) || fail 'Cannot reach the systemd system manager.'
 version=${version%%[!0-9]*}
 [ "${version:-0}" -ge 250 ] || fail 'Requires systemd 250 or later.'
-for dir in "$bindir" "$vardir" "$unitdir" "$rundir"; do
+canonical_bindir=$(verified_bindir) || fail "Unsafe or missing system directory: $bindir"
+canonical_bin=$canonical_bindir/pi-hydra
+for dir in "$vardir" "$unitdir" "$rundir"; do
     trusted_path "$dir" || fail "Unsafe or missing system directory: $dir"
 done
 # Serialise installers on an existing, trusted directory inode. No lock file or
@@ -326,7 +341,8 @@ check_loaded() (
 '
     for line in $output; do
         case $line in
-            "FragmentPath=$unitdir/$1"|"FragmentPath=$bin/current/$1"|"FragmentPath=$bin/"release.??????????"/$1") return 0;;
+            "FragmentPath=$unitdir/$1"|"FragmentPath=$bin/current/$1"|"FragmentPath=$bin/"release.??????????"/$1"|\
+            "FragmentPath=$canonical_bin/current/$1"|"FragmentPath=$canonical_bin/"release.??????????"/$1") return 0;;
         esac
     done
     return 1
@@ -390,7 +406,7 @@ ENTRY
     case $home in /*) :;; *) return 1;; esac
     [ "$home" != / ] && [ "$home" = "$(readlink -e -- "$home")" ] && [ -d "$home" ] &&
         [ "$(stat -c %u -- "$home")" = "$uid" ] || return 1
-    for reserved in "$bin" "$linkhome" "$workhome" "$unitdir" "$rundir"; do
+    for reserved in "$bin" "$canonical_bin" "$linkhome" "$workhome" "$unitdir" "$rundir"; do
         # No alias to, descendant of, or ancestor containing managed state.
         case "$home/" in "$reserved/"*) return 1;; esac
         case "$reserved/" in "$home/"*) return 1;; esac
