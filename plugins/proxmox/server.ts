@@ -81,6 +81,8 @@ const StoredClusterRecordSchema = obj({
 	allowDestructive: bool(),
 	status: ProxmoxHealthStatusSchema,
 	machineLinks: arr(MachineLinkSchema, { max: 256 }),
+	// Keep the generation even after forgetting the last link, so a stale review of an empty slot cannot recreate it.
+	machineLinksGeneration: union([str({ min: 36, max: 36 }), nul()]),
 });
 type StoredClusterRecord = Static<typeof StoredClusterRecordSchema>;
 
@@ -97,10 +99,11 @@ const EMPTY_STORED_CLUSTER: StoredClusterRecord = {
 	allowDestructive: false,
 	status: EMPTY_PROXMOX_HEALTH_STATUS,
 	machineLinks: [],
+	machineLinksGeneration: null,
 };
 
 const ClusterRecord = proxmoxPlugin.thingValue(ClusterKind, "record", {
-	version: 4,
+	version: 5,
 	schema: StoredClusterRecordSchema,
 	empty: EMPTY_STORED_CLUSTER,
 	migrate: migrateClusterRecord,
@@ -110,16 +113,17 @@ export function migrateClusterRecord(
 	old: import("@earendil-works/pi-roam/v1").JsonValue,
 	from: number,
 ): StoredClusterRecord {
-	const { pendingSealed: _pending, ...stored } = old as Omit<StoredClusterRecord, "machineLinks"> & {
+	const { pendingSealed: _pending, ...stored } = old as Omit<StoredClusterRecord, "machineLinksGeneration"> & {
 		readonly pendingSealed?: unknown;
 	};
-	// No outbound operation can turn an old pre-make seal into a saved credential. A v3 credential
-	// transaction's existing cleanup fence must survive the v4 upgrade.
+	// No outbound operation can turn an old pre-make seal into a saved credential. Preserve the v3
+	// cleanup fence and any v4 associations; the new CAS generation changes on the first write.
 	return {
 		...stored,
 		connectionRevision: stored.connectionRevision ?? null,
 		credentialWriteFence: from >= 3 ? (stored.credentialWriteFence ?? null) : null,
-		machineLinks: [],
+		machineLinks: from >= 4 ? stored.machineLinks : [],
+		machineLinksGeneration: null,
 	};
 }
 
@@ -353,6 +357,7 @@ export default defineFacet((host, self) => {
 				allowDestructive: input.allowDestructive ?? EMPTY_STORED_CLUSTER.allowDestructive,
 				status: secretToken ? { ...EMPTY_PROXMOX_HEALTH_STATUS, state: "unknown" } : EMPTY_PROXMOX_HEALTH_STATUS,
 				machineLinks: [],
+				machineLinksGeneration: null,
 			};
 			await ClusterRecord.start(thing, initial, ctx);
 		},

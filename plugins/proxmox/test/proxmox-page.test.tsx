@@ -558,7 +558,8 @@ it("filters resource cards independently, charts nodes and one guest, and switch
 	assert.equal(search.value, "117");
 	await user.keyboard("{Escape}");
 	assert.equal(storageSearch.value, "");
-	await user.type(storageSearch, "rootdir pve1");
+	assert.equal(document.activeElement === storageSearch, true, "Escape keeps storage search focused");
+	await user.keyboard("rootdir pve1");
 	assert.ok(screen.getByText("local-zfs"));
 	await user.click(screen.getByRole("button", { name: "Clear node search" }));
 	assert.ok(document.activeElement === screen.getByRole("searchbox", { name: /Filter nodes/ }));
@@ -1122,6 +1123,8 @@ it("uses the native SSH Thing picker, discards late or revoked reviews and opens
 	const config = standInValue(SAMPLE_CONFIG);
 	let delayed: Promise<void> | undefined;
 	let openDelayed: Promise<void> | undefined;
+	let saveDelayed: Promise<void> | undefined;
+	let saveAborted = false;
 	let saved: string | null = null;
 	const opens: unknown[] = [];
 	const page = await fixturePage(
@@ -1162,8 +1165,17 @@ it("uses the native SSH Thing picker, discards late or revoked reviews and opens
 						await delayed;
 						return { review, registration: 1_800_000_000_123, uidSuffix: "opqrst", name: "Approved SSH" };
 					},
-					saveMachineLink: async (args) => {
+					saveMachineLink: async (args, ctx) => {
 						assert.deepEqual(args, { review });
+						ctx.abortSignal?.addEventListener(
+							"abort",
+							() => {
+								saveAborted = true;
+							},
+							{ once: true },
+						);
+						await saveDelayed;
+						ctx.abortSignal?.throwIfAborted();
 						saved = revision;
 						return revision;
 					},
@@ -1242,9 +1254,27 @@ it("uses the native SSH Thing picker, discards late or revoked reviews and opens
 			assert.match(panel().getByRole("status").textContent ?? "", /k3s-worker.*Approved SSH/);
 		}
 	}
+	const pausedSave = Promise.withResolvers<void>();
+	saveDelayed = pausedSave.promise;
+	try {
+		fireEvent.click(use);
+		await waitFor(() => assert.equal(runCount("saveMachineLink"), 1));
+		await user.click(disclosure);
+		await waitFor(() => assert.equal(saveAborted, true));
+	} finally {
+		pausedSave.resolve();
+	}
+	await page.loaded();
+	assert.equal(saved, null, "closing the panel cancels a save that has not committed");
+	assert.deepEqual(opens, []);
+	await user.click(disclosure);
+	await user.click(await screen.findByRole("combobox", { name: "Choose an SSH Machine" }));
+	await user.click(await screen.findByRole("option", { name: "Approved SSH" }));
+	await user.click(await screen.findByRole("button", { name: "Review association" }));
+	(await screen.findByRole("button", { name: "Save association" })).focus();
 	await user.keyboard("{Enter}");
 	const open = await screen.findByRole("button", { name: "Open associated Machine" });
-	assert.equal(runCount("saveMachineLink"), 1);
+	assert.equal(runCount("saveMachineLink"), 2);
 	assert.deepEqual(opens, []);
 	await user.click(open);
 	await waitFor(() => assert.equal(opens.length, 1));

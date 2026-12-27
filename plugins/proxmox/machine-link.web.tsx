@@ -1,5 +1,5 @@
 import { Button, Stack } from "@earendil-works/elanor-react";
-import type { WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { type WorkspaceId, withAbortSignal } from "@earendil-works/pi-roam/v1";
 import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
 import { SshHost } from "@earendil-works/pi-roam/v1/ssh";
 import {
@@ -55,7 +55,7 @@ function MachineLinkControls({ workspace, guest, access, onForget }: Props & { o
 	const links = useLinks();
 	const machines = useThings(workspace, { kind: SshHost });
 	const action = useAction(access);
-	const active = useRef(false);
+	const lifetime = useRef<AbortController | null>(null);
 	const primary = useRef<HTMLButtonElement>(null);
 	const selectedBinding = useRef({ key: null as string | null, epoch: 0 });
 	const wantsFocus = useRef(false);
@@ -87,13 +87,15 @@ function MachineLinkControls({ workspace, guest, access, onForget }: Props & { o
 		action
 			.run((ctx) => access.machineLinkRevision(slot, ctx))
 			.then((result) => {
-				if (active.current && result.kind === "done") setRevision(result.value);
+				if (lifetime.current && result.kind === "done") setRevision(result.value);
 			});
 
 	useLayoutEffect(() => {
-		active.current = true;
+		const panel = new AbortController();
+		lifetime.current = panel;
 		return () => {
-			active.current = false;
+			lifetime.current = null;
+			panel.abort();
 		};
 	}, []);
 
@@ -137,7 +139,7 @@ function MachineLinkControls({ workspace, guest, access, onForget }: Props & { o
 									void action
 										.run((ctx) => access.openMachineLink({ guest, revision }, ctx))
 										.then((result) => {
-											if (active.current && result.kind === "done") {
+											if (lifetime.current && result.kind === "done") {
 												links.open({ kind: "thing", thing: result.value, workspace }, { kind: "settings" });
 											}
 										});
@@ -150,8 +152,13 @@ function MachineLinkControls({ workspace, guest, access, onForget }: Props & { o
 								title={t("machineLinkForgetTitle")}
 								text={t("machineLinkForgetNote")}
 								onConfirm={async (ctx) => {
-									await access.forgetMachineLink({ guest: slot, revision }, ctx);
-									if (active.current) {
+									const panel = lifetime.current;
+									if (!panel) return;
+									await access.forgetMachineLink(
+										{ guest: slot, revision },
+										withAbortSignal(panel.signal, ctx),
+									);
+									if (!panel.signal.aborted) {
 										setReview(undefined);
 										setRevision(null);
 										onForget();
@@ -207,15 +214,19 @@ function MachineLinkControls({ workspace, guest, access, onForget }: Props & { o
 								pending={action.pending}
 								hierarchy="secondary"
 								onClick={() => {
-									if (!current || selected === null) return;
+									const panel = lifetime.current;
+									if (!panel || !current || selected === null) return;
 									wantsFocus.current = true;
 									if (validReview) {
 										const request = action.run((ctx) =>
-											access.saveMachineLink({ review: validReview.review }, ctx),
+											access.saveMachineLink(
+												{ review: validReview.review },
+												withAbortSignal(panel.signal, ctx),
+											),
 										);
 										setReview(undefined);
 										void request.then((result) => {
-											if (active.current && result.kind === "done") setRevision(result.value);
+											if (!panel.signal.aborted && result.kind === "done") setRevision(result.value);
 										});
 									} else {
 										const epoch = selectedBinding.current.epoch;
@@ -223,7 +234,7 @@ function MachineLinkControls({ workspace, guest, access, onForget }: Props & { o
 											.run((ctx) => access.reviewMachineLink({ guest, machine: selected, revision }, ctx))
 											.then((result) => {
 												if (
-													active.current &&
+													!panel.signal.aborted &&
 													epoch === selectedBinding.current.epoch &&
 													result.kind === "done"
 												)

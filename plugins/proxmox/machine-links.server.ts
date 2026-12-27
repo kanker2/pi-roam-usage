@@ -40,7 +40,12 @@ export const MachineLinkSchema = obj({
 
 type MachineLink = Static<typeof MachineLinkSchema>;
 type GuestSlot = MachineLink["guest"];
-type LinkState = { origin: string; connectionRevision: string | null; machineLinks: MachineLink[] };
+type LinkState = {
+	origin: string;
+	connectionRevision: string | null;
+	machineLinks: MachineLink[];
+	machineLinksGeneration: string | null;
+};
 type Context = Ctx<PiRoamPrincipal>;
 
 function refuse(
@@ -101,6 +106,7 @@ type Review = {
 	readonly guest: GuestMachineSelection;
 	readonly link: MachineLink;
 	readonly previous: string | null;
+	readonly generation: LinkState["machineLinksGeneration"];
 	readonly machineName: string;
 };
 
@@ -142,7 +148,7 @@ export function machineLinkMethods<State extends LinkState>({
 	caller: Caller;
 	workspace: WorkspaceId;
 	thing: ClusterId;
-	things: Reference<typeof Things>;
+	things: Pick<Reference<typeof Things>, "answerOf">;
 	reviews: ReturnType<typeof createMachineLinkReviews>;
 	readCurrent: (ctx: Context) => Promise<State | undefined>;
 	update: (fn: (value: State) => State, ctx: Context) => Promise<null>;
@@ -188,6 +194,9 @@ export function machineLinkMethods<State extends LinkState>({
 		if ((link?.revision ?? null) !== expected) throw refuse("machineLinkReviewChanged");
 		return link;
 	};
+	const checkGeneration = (stored: LinkState | undefined, expected: LinkState["machineLinksGeneration"]) => {
+		if (stored?.machineLinksGeneration !== expected) throw refuse("machineLinkReviewChanged");
+	};
 	const checkSource = (stored: LinkState, link: MachineLink) => {
 		if (stored.connectionRevision !== link.connectionRevision || stored.origin !== link.origin)
 			throw refuse("machineLinkReviewChanged");
@@ -225,13 +234,14 @@ export function machineLinkMethods<State extends LinkState>({
 		) => {
 			const { clusterParent, machineParent, name } = await binding(machine, ctx);
 			let review: string | undefined;
-			const link = await withClusterAuth(
+			const { link } = await withClusterAuth(
 				ctx,
-				async (auth, stored, signal): Promise<MachineLink> => {
+				async (auth, stored, signal) => {
 					checkRevision(stored, guest, revision);
 					if (!stored.origin) throw refuse("machineLinkReviewChanged");
+					const generation = stored.machineLinksGeneration;
 					const identity = await readIdentity(auth, guest, signal);
-					return {
+					const link: MachineLink = {
 						...identity,
 						guest: { type: guest.type, vmid: guest.vmid },
 						workspace,
@@ -242,18 +252,20 @@ export function machineLinkMethods<State extends LinkState>({
 						connectionRevision: stored.connectionRevision,
 						revision: randomUUID(),
 					};
+					return { link, generation };
 				},
-				async (candidate) => {
-					const live = await binding(machine, ctx);
-					if (live.clusterParent !== clusterParent || live.machineParent !== machineParent || live.name !== name)
-						throw refuse("machineLinkReviewChanged");
-					checkRevision(await readCurrent(ctx), guest, revision);
+				async ({ link, generation }) => {
+					const current = await readCurrent(ctx);
+					checkGeneration(current, generation);
+					checkRevision(current, guest, revision);
+					await checkBinding(link, ctx, name);
 					review = reviews.add({
 						owner: callerKey,
 						thing,
 						guest,
-						link: candidate,
+						link,
 						previous: revision,
+						generation,
 						machineName: name,
 					});
 				},
@@ -263,23 +275,30 @@ export function machineLinkMethods<State extends LinkState>({
 		},
 		saveMachineLink: async ({ review }: { review: string }, ctx: Context) => {
 			await source(ctx);
-			const { guest, link, previous, machineName } = reviews.take(review, callerKey, thing, workspace);
+			const { guest, link, previous, generation, machineName } = reviews.take(review, callerKey, thing, workspace);
 			await checkBinding(link, ctx, machineName);
 			await withClusterAuth(
 				ctx,
 				async (auth, stored, signal) => {
+					checkGeneration(stored, generation);
 					checkRevision(stored, guest, previous);
 					await checkIdentity(auth, stored, signal, guest, link);
 				},
 				async (_result, _stored, guard) => {
 					await checkBinding(link, ctx, machineName);
+					const nextGeneration = randomUUID();
 					await update((cur) => {
+						ctx.abortSignal?.throwIfAborted();
 						guard.assertRecordCurrent(cur);
+						checkGeneration(cur, generation);
 						checkRevision(cur, guest, previous);
 						const remaining = cur.machineLinks.filter((entry) => !matchesSlot(entry, guest));
 						if (remaining.length >= MAX_LINKS) throw refuse("machineLinkLimit");
-						return { ...cur, machineLinks: [...remaining, link] };
+						return { ...cur, machineLinks: [...remaining, link], machineLinksGeneration: nextGeneration };
 					}, ctx);
+					// Native authority is outside the ThingValue transaction. If it changed during the write,
+					// leave the reference inert and refuse the reply; opening always verifies authority anew.
+					await checkBinding(link, ctx);
 				},
 			);
 			return link.revision;
@@ -299,8 +318,8 @@ export function machineLinkMethods<State extends LinkState>({
 					await checkIdentity(auth, stored, signal, guest, initial);
 				},
 				async () => {
-					await checkBinding(initial, ctx);
 					checkRevision(await readCurrent(ctx), guest, revision);
+					await checkBinding(initial, ctx);
 				},
 			);
 			return initial.machine;
@@ -309,11 +328,18 @@ export function machineLinkMethods<State extends LinkState>({
 		forgetMachineLink: ({ guest, revision }: { guest: GuestSlot; revision: string }, ctx: Context) =>
 			serialize(ctx, async () => {
 				await source(ctx);
-				return update((cur) => {
+				const nextGeneration = randomUUID();
+				await update((cur) => {
 					ctx.abortSignal?.throwIfAborted();
 					checkRevision(cur, guest, revision);
-					return { ...cur, machineLinks: cur.machineLinks.filter((entry) => !matchesSlot(entry, guest)) };
+					return {
+						...cur,
+						machineLinks: cur.machineLinks.filter((entry) => !matchesSlot(entry, guest)),
+						machineLinksGeneration: nextGeneration,
+					};
 				}, ctx);
+				await source(ctx);
+				return null;
 			}),
 	};
 }
