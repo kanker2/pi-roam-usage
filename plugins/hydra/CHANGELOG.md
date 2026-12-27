@@ -1,3 +1,7 @@
+## [0.3.3] - 2026-12-27
+
+- Diagnose enrolment with stage labels in the guest journal and aggregate counters on the private parent socket. Neither includes addresses, peer IDs, slots or invitations.
+
 ## [0.3.2] - 2026-12-27
 
 - Install and maintain Hydra on immutable Linux hosts with the standard root-owned `/usr/local` link to `/var/usrlocal`. Other redirected or writable system paths remain refused.
