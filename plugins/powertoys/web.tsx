@@ -64,6 +64,7 @@ import {
 	SystemMetersPreference,
 	TerminalDropPastePreference,
 	TimingPanePreference,
+	VoiceDictationPreference,
 } from "./contract.ts";
 import { TimingPane, timingPaneRoute } from "./contract.web.ts";
 import { PowertoysIcon } from "./icon.tsx";
@@ -89,6 +90,8 @@ import {
 	readMountedSessionId,
 	type SessionTitleFacts,
 } from "./title.ts";
+import { contributeDictation } from "./voice/contribution.tsx";
+import { messages as voiceMessages } from "./voice/messages.ts";
 
 export { SystemMetersDockController, SystemMetersPopoverContent, SystemMetersRailSection } from "./meters-dock.tsx";
 export { CloseTimingCommand, TimingSidePane, TimingWaterfallIcon } from "./timing-pane.tsx";
@@ -171,7 +174,7 @@ export default defineFacet((host, self) => {
 
 	const PowertoysPageHold = () => <PowertoysHold onTimingMenuChange={(inMenu) => setTimingMenuVisibility?.(inMenu)} />;
 
-	self.contribute(Translations, messages.translations);
+	self.contribute(Translations, [...messages.translations, ...voiceMessages.translations]);
 	self.contribute(Components, [
 		componentOf(SessionHere, PowertoysSessionHere, { replaces: true }),
 		componentOf(ModelPicker, PowertoysModelPicker, { replaces: true }),
@@ -179,6 +182,7 @@ export default defineFacet((host, self) => {
 		componentOf(ModelCommands, PowertoysModelCommands, { replaces: true }),
 	]);
 	pageHold(self, PowertoysPageHold);
+	contributeDictation(host, self);
 	for (const each of [
 		OpenPowertoysCommand,
 		OpenTimingCommand,
@@ -516,6 +520,7 @@ function SessionFactsProbe({
 
 function PowertoysPreferenceSection() {
 	const { t } = useMessages(messages);
+	const { t: voice } = useMessages(voiceMessages);
 	const me = useMe();
 	const [linkPreviewsEnabled, setLinkPreviewsEnabled] = usePreference(LinkPreviewsPreference);
 	const linkPreviewsAction = useAction();
@@ -524,6 +529,7 @@ function PowertoysPreferenceSection() {
 	const [timingPaneEnabled, setTimingPaneEnabled] = usePreference(TimingPanePreference);
 	const [systemMetersEnabled, setSystemMetersEnabled] = usePreference(SystemMetersPreference);
 	const [resizeEnabled, setResizeEnabled] = usePreference(ComposerResizePreference);
+	const [dictationEnabled, setDictationEnabled] = usePreference(VoiceDictationPreference);
 	const [hideInviteEnabled, setHideInviteEnabled] = usePreference(HideInvitePreference);
 	const [focusTitleEnabled, setFocusTitleEnabled] = usePreference(FocusTitlePreference);
 	const [paneControlsEnabled, setPaneControlsEnabled] = usePreference(PaneControlsPreference);
@@ -535,6 +541,7 @@ function PowertoysPreferenceSection() {
 	const timingPaneAction = useAction();
 	const systemMetersAction = useAction();
 	const resizeAction = useAction();
+	const dictationAction = useAction();
 	const hideInviteAction = useAction();
 	const focusTitleAction = useAction();
 	const paneControlsAction = useAction();
@@ -546,6 +553,7 @@ function PowertoysPreferenceSection() {
 		timingPaneAction.error ??
 		systemMetersAction.error ??
 		resizeAction.error ??
+		dictationAction.error ??
 		hideInviteAction.error ??
 		focusTitleAction.error ??
 		paneControlsAction.error ??
@@ -600,6 +608,13 @@ function PowertoysPreferenceSection() {
 					disabled={resizeAction.pending}
 					label={t("composerResizeLabel")}
 					onChange={(next) => void resizeAction.run((ctx) => setResizeEnabled(next, ctx))}
+				/>
+				<CheckRow
+					checked={dictationEnabled}
+					description={voice("settingDescription")}
+					disabled={dictationAction.pending}
+					label={voice("setting")}
+					onChange={(next) => void dictationAction.run((ctx) => setDictationEnabled(next, ctx))}
 				/>
 				<CheckRow
 					checked={hideInviteEnabled}

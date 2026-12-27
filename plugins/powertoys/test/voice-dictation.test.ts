@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { Dictation, type DictationState, NO_PROGRESS_MS } from "../dictation.ts";
-import type { RecognitionBackend, RecognitionRequest } from "../recognition.ts";
+import { Dictation, type DictationState, NO_PROGRESS_MS } from "../voice/dictation.ts";
+import type { RecognitionBackend, RecognitionRequest } from "../voice/recognition.ts";
 
 function composer(finish?: () => void) {
 	let draft: readonly string[] | undefined = ["draft"];

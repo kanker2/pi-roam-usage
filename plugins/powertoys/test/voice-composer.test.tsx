@@ -1,18 +1,25 @@
 // Exercise the real host composer and native Chromium events with no audio device or speech service.
+// catalogue-test: preferences
 // roam-test: server shared/test/scheme.node.ts
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { IconButton } from "@earendil-works/elanor-react";
-import { defineFacet } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT, defineFacet } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
+import { MyPreferences } from "@earendil-works/pi-roam/v1/preferences";
 import { DESKTOP, ids, PHONE } from "@earendil-works/pi-roam/v1/testing";
-import { type ComponentPageOptions, componentPage } from "@earendil-works/pi-roam/v1/testing/component";
-import { KeyRules } from "@earendil-works/pi-roam/v1/web/kit";
+import type { ComponentPageOptions } from "@earendil-works/pi-roam/v1/testing/component";
+import { useRegistry } from "@earendil-works/pi-roam/v1/web";
+import { MeModalRoute } from "@earendil-works/pi-roam/v1/web/chrome";
+import { KeyRules, openModalRoute, PageRoot } from "@earendil-works/pi-roam/v1/web/kit";
 import { PaneShown } from "@earendil-works/pi-roam/v1/web/layout";
 import { Composer, type ComposerProps, composerPart } from "@earendil-works/pi-roam/v1/web/transcript";
 import { waitFor } from "@testing-library/dom";
+import { fixturePage } from "../../../shared/test/component.ts";
 import { changeScheme } from "../../../shared/test/scheme.node.ts";
-import voiceWeb from "../web.tsx";
+import { ComposerResizePreference, VoiceDictationPreference } from "../contract.ts";
+import powertoysWeb from "../web.tsx";
+import { allowlistPageServices } from "./allowlist-page-services.ts";
 import { speechFixture } from "./speech-fixture.ts";
 
 const session = ids.session("voice-session");
@@ -38,6 +45,18 @@ const siblings = defineFacet((_host, self) => {
 		});
 });
 
+function OpenPreferences() {
+	const Page = useRegistry(PageRoot);
+	return (
+		<>
+			<button type="button" onClick={() => openModalRoute(MeModalRoute, ["powertoys"])}>
+				Open PowerToys preferences
+			</button>
+			{Page === undefined ? null : <Page />}
+		</>
+	);
+}
+
 async function open({
 	scheme = "light",
 	viewport = DESKTOP,
@@ -45,6 +64,8 @@ async function open({
 	keys = false,
 	overflow = false,
 	language = "en",
+	enabled = true,
+	settings = false,
 }: {
 	readonly scheme?: "light" | "dark";
 	readonly viewport?: ComponentPageOptions["viewport"];
@@ -52,29 +73,44 @@ async function open({
 	readonly keys?: boolean;
 	readonly overflow?: boolean;
 	readonly language?: string;
+	readonly enabled?: boolean;
+	readonly settings?: boolean;
 } = {}) {
 	const engines = speechFixture(recognition);
-	const page = await componentPage({
-		viewport,
-		colorScheme: scheme,
-		language,
-		...(language === "pt-PT" ? { expectErrors: "The 1.12 host transcript has no Portuguese translations" } : {}),
-		builtIns: ["layout", "transcript", "mentions", "preferences"],
-		facets: [
-			...(overflow ? [{ name: "acme.controls", facet: siblings }] : []),
-			...(keys ? [{ name: "test.keys", facet: remap }] : []),
-			{ name: "rcarmo.voice", facet: voiceWeb },
-		],
-	});
+	const page = await fixturePage(
+		{
+			viewport,
+			colorScheme: scheme,
+			language,
+			...(language === "pt-PT"
+				? { expectErrors: "The host transcript and non-dictation PowerToys strings fall back to English" }
+				: {}),
+			builtIns: [
+				"layout",
+				"transcript",
+				"mentions",
+				"preferences",
+				...(settings ? ["things", "chrome", "commands", "providers", "sessions"] : []),
+			],
+			preferences: enabled ? [[VoiceDictationPreference, true]] : [],
+			serve: [allowlistPageServices([])],
+			facets: [
+				...(overflow ? [{ name: "acme.controls", facet: siblings }] : []),
+				...(keys ? [{ name: "test.keys", facet: remap }] : []),
+				{ name: "rcarmo.powertoys", facet: powertoysWeb },
+			],
+		},
+		BACKGROUND_CONTEXT,
+	);
 	const sent: Parameters<ComposerProps["send"]>[0][] = [];
 	const how: Parameters<ComposerProps["send"]>[1][] = [];
 	let agentStops = 0;
-	const render = ({ conversation = main, shown = true, second = false, busy = false } = {}) => {
-		function composer(conversation: ConversationKey) {
+	const render = ({ conversation = main, shown = true, second = false, busy = false, start = false } = {}) => {
+		function composer(conversation: ConversationKey, start = false) {
 			return (
 				<Composer
 					draft={`${session}/${conversation}`}
-					where={{ workspace: session, session, conversation }}
+					where={start ? { workspace: session } : { workspace: session, session, conversation }}
 					slots={["controls"]}
 					placeholder={conversation === main ? "Main message" : "Another message"}
 					send={async (parts, mode) => {
@@ -93,8 +129,9 @@ async function open({
 		}
 		page.render(
 			<>
+				{settings ? <OpenPreferences /> : null}
 				<section aria-label="Current conversation" hidden={!shown}>
-					<PaneShown value={shown}>{composer(conversation)}</PaneShown>
+					<PaneShown value={shown}>{composer(conversation, start)}</PaneShown>
 				</section>
 				{second ? <section aria-label="Second composer">{composer(other)}</section> : null}
 			</>,
@@ -310,7 +347,10 @@ it("announces the localised error when permission disappears without an end even
 	assert.equal(ctx.engines.length, 1);
 	assert.ok(ctx.page.errors.length > 0);
 	for (const error of ctx.page.errors)
-		assert.match(JSON.stringify(error), /"kind":"fallback","namespace":"pi\.transcript","locale":"pt"/);
+		assert.match(
+			JSON.stringify(error),
+			/"kind":"fallback","namespace":"(?:pi\.transcript|rcarmo\.powertoys)","locale":"pt"/,
+		);
 });
 
 for (const viewport of [DESKTOP, PHONE])
@@ -374,18 +414,114 @@ for (const viewport of [DESKTOP, PHONE])
 		);
 	}
 
-it("aborts when phone More closes after picking the overflowed mic", { timeout: 10000 }, async () => {
-	const ctx = await open({ viewport: PHONE, overflow: true });
+it(
+	"keeps both phone controls inline by default and after removing the overflowed mic",
+	{ timeout: 10000 },
+	async () => {
+		const ctx = await open({ viewport: PHONE, overflow: true, enabled: false });
+		ctx.render();
+		const one = await ctx.button("Sibling one");
+		const two = await ctx.button("Sibling two");
+		const query = (name: string) => ctx.page.screen.queryByRole("button", { name });
+		await ctx.page.loaded();
+		assert.deepEqual(await ctx.page.readPreference(VoiceDictationPreference), { version: 1, value: false });
+		assert.equal(query("Dictate"), null);
+		assert.equal(query("More"), null);
+		await ctx.page.behavior.setPreference(VoiceDictationPreference, true);
+		const more = await ctx.button("More");
+		assert.equal(query("Dictate"), null);
+		assert.deepEqual(ctx.engines, []);
+		await ctx.page.user.click(more);
+		await ctx.page.user.click(await ctx.button());
+		const speech = ctx.latest();
+		await waitFor(() => assert.equal(speech.aborts, 1));
+		speech.emit("invisible");
+		await settle();
+		assert.equal((await ctx.prompt()).textContent, "");
+		assert.equal(query("Dictate"), null);
+		await ctx.page.behavior.setPreference(VoiceDictationPreference, false);
+		await waitFor(() => assert.ok(!more.isConnected));
+		assert.equal(query("More"), null);
+		assert.ok((await ctx.button("Sibling one")) === one && (await ctx.button("Sibling two")) === two);
+		assert.deepEqual(ctx.sent, []);
+	},
+);
+
+it("disabling dictation unmounts and cancels capture without losing the draft, caret or adjacent controls", async () => {
+	const ctx = await open({ overflow: true });
 	ctx.render();
-	await ctx.button("Sibling one");
-	await ctx.button("Sibling two");
-	assert.equal(ctx.page.screen.queryByRole("button", { name: "Dictate" }), null);
-	await ctx.page.user.click(await ctx.button("More"));
-	await ctx.page.user.click(await ctx.button());
+	const mic = await ctx.button();
+	const next = await ctx.button("Sibling two");
+	const prompt = await ctx.prompt();
+	await ctx.page.user.type(prompt, "before after");
+	await ctx.page.user.keyboard("{End}{Control>}{ArrowLeft}{/Control}");
+	await ctx.page.user.click(mic);
 	const speech = ctx.latest();
-	await waitFor(() => assert.equal(speech.aborts, 1));
-	speech.emit("invisible");
+	speech.onstart?.();
+	await ctx.say("Listening. Press to stop dictation.");
+	await ctx.page.behavior.setPreference(ComposerResizePreference, false);
+	await ctx.page.loaded();
+	assert.ok((await ctx.button()) === mic);
+	assert.equal(speech.aborts, 0);
+	const caret = getSelection()?.anchorOffset;
+	await ctx.page.behavior.setPreference(VoiceDictationPreference, false);
+	await waitFor(() => assert.ok(!mic.isConnected && speech.aborts === 1));
+	assert.equal(speech.onresult, null);
+	speech.emit("after disable");
 	await settle();
-	assert.equal((await ctx.prompt()).textContent, "");
-	assert.equal(ctx.page.screen.queryByRole("button", { name: "Dictate" }), null);
+	assert.ok(document.activeElement === prompt && (await ctx.button("Sibling two")) === next);
+	assert.equal(getSelection()?.anchorOffset, caret);
+	assert.equal(prompt.textContent, "before after");
+	assert.deepEqual(ctx.sent, []);
+	await ctx.page.behavior.setPreference(VoiceDictationPreference, true);
+	assert.ok((await ctx.button()) !== mic);
+	assert.equal(ctx.engines.length, 1, "re-enabling cannot start a second capture");
 });
+
+it("keeps the start-screen composer without a microphone after opt-in", async () => {
+	const ctx = await open({ viewport: PHONE });
+	ctx.render({ start: true });
+	await ctx.prompt();
+	await ctx.page.loaded();
+	assert.equal(ctx.page.screen.queryByRole("button", { name: "Dictate" }), null);
+	assert.deepEqual(ctx.engines, []);
+});
+
+it(
+	"lets an editor opt in and out through Your preferences, with privacy, pending and refused writes",
+	{ timeout: 10000 },
+	async () => {
+		const ctx = await open({ enabled: false, settings: true });
+		ctx.render();
+		await ctx.page.user.click(await ctx.button("Open PowerToys preferences"));
+		const check = await ctx.page.screen.findByRole<HTMLElement>("checkbox", { name: "Enable voice dictation" });
+		await ctx.page.loaded();
+		const row = { version: 1, value: false };
+		assert.equal(check.getAttribute("aria-checked"), "false");
+		assert.match(
+			ctx.page.screen.getByText(/Show a microphone in the composer/).textContent ?? "",
+			/browser may send audio to its speech service/,
+		);
+		const write = ctx.page.calls.hold(MyPreferences, "set");
+		await ctx.page.user.click(check);
+		assert.deepEqual(await write.made, {
+			contract: MyPreferences.name,
+			method: "set",
+			params: { key: VoiceDictationPreference.name },
+			args: [{ ...row, value: true }],
+		});
+		await waitFor(() => assert.equal(check.hasAttribute("data-disabled"), true));
+		assert.deepEqual(await ctx.page.readPreference(VoiceDictationPreference), row);
+		write.refuse(new Error("Could not save dictation"));
+		await ctx.page.screen.findByText("Could not save dictation");
+		assert.equal(check.getAttribute("aria-checked"), "false");
+		await waitFor(() => assert.equal(check.hasAttribute("data-disabled"), false));
+		await ctx.page.user.click(check);
+		await waitFor(() => assert.equal(check.getAttribute("aria-checked"), "true"));
+		assert.deepEqual(await ctx.page.readPreference(VoiceDictationPreference), { ...row, value: true });
+		await ctx.page.user.click(check);
+		await waitFor(() => assert.equal(check.getAttribute("aria-checked"), "false"));
+		assert.deepEqual(await ctx.page.readPreference(VoiceDictationPreference), row);
+		assert.deepEqual(ctx.engines, []);
+	},
+);

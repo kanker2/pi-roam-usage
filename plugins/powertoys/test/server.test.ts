@@ -18,6 +18,7 @@ import {
 	ROOT_CONVERSATION,
 	TEST_MODEL_PROVIDER,
 	TEST_PLACES,
+	type TestServer,
 	testHarness,
 	testModelProvider,
 	testPlugin,
@@ -52,6 +53,7 @@ import {
 	TIMING_MAX_CHART_TICKS,
 	TIMING_MAX_SVG_WIDTH,
 	TimingPanePreference,
+	VoiceDictationPreference,
 	writeStoredComposerHeight,
 } from "../contract.ts";
 import { SessionTiming, type TimingPage } from "../own.ts";
@@ -626,7 +628,40 @@ it("unions overlapping wait bands, auto-fits SVG horizontally at zoom=1, and rou
 	);
 });
 
-it("builds server & worker facets, registers preferences, and captures live worker turns via SessionTiming", async (test) => {
+async function assertDictationPreferences(server: TestServer) {
+	const admin = await server.client(await owner(server, context), context);
+	const viewer = await server.client(await person(server, { name: "Another person" }, context), context);
+	try {
+		const key = VoiceDictationPreference.name;
+		const read = (client: typeof viewer) =>
+			client.root(async (call) => {
+				const pref = await call.get(MyPreferences, { key });
+				const read = await pref.current.watch(call);
+				try {
+					return read.value;
+				} finally {
+					await read.stop();
+					pref.release();
+				}
+			}, context);
+		assert.deepEqual(await read(viewer), { version: 1, value: false });
+		await viewer.root(async (call) => {
+			const pref = await call.get(MyPreferences, { key });
+			try {
+				await pref.set({ version: 1, value: true }, call);
+			} finally {
+				pref.release();
+			}
+		}, context);
+		assert.deepEqual(await read(viewer), { version: 1, value: true });
+		assert.deepEqual(await read(admin), { version: 1, value: false });
+	} finally {
+		await viewer.close(context);
+		await admin.close(context);
+	}
+}
+
+it("builds production facets, registers personal preferences, and captures live worker turns via SessionTiming", async (test) => {
 	const isolated = await mkdtemp(join(tmpdir(), "powertoys-isolated-"));
 
 	test.after(() => rm(isolated, { recursive: true, force: true }));
@@ -657,6 +692,12 @@ it("builds server & worker facets, registers preferences, and captures live work
 
 	const server = await testServer({ plugins: [isolated, TEST_MODEL_PROVIDER, TEST_PLACES] }, context);
 	try {
+		// Use the production staged dependencies, not checkout-side host packages, for the dictation web bundle.
+		const built = await server.apply(context);
+		const web = built.steps.find((step) => step.name === "web")?.hosts[0];
+		assert.ok(web?.kind === "reloaded");
+		assert.deepEqual(web.report.failed, []);
+		await assertDictationPreferences(server);
 		const harness = await testHarness(server, { plugins: [pluginDir, TEST_PLACES] }, context);
 		try {
 			harness.respond([

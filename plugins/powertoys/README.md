@@ -87,6 +87,20 @@ Fit · 1.5× to 16× zoom`"]
   Merge --> Pane
 ```
 
+## Dictate a draft
+
+In **Your preferences → PowerToys**, turn on **Enable voice dictation**. It is off by default, including for people who used the former standalone Voice plugin. No settings need to be migrated.
+
+[![The active microphone next to Send with a sample draft.](https://rcarmo.github.io/pi-roam-plugins/assets/screenshots/voice-composer.png)](https://rcarmo.github.io/pi-roam-plugins/assets/screenshots/voice-composer.png) · [Dark mode screenshot](https://rcarmo.github.io/pi-roam-plugins/assets/screenshots/voice-composer-dark.png)
+
+1. In a conversation, place the caret and press **Dictate** beside Send or Stop. Allow microphone access if your browser asks.
+2. Speak in the language of your Pi Roam interface, or your browser’s language if there is no interface language. Only final words enter the draft, with the composer’s normal spacing, selection and undo. You decide when to send the message.
+3. Press **Dictate** again to stop. Words already inserted stay in the draft; the browser’s pending words are discarded. Editing or sending the draft, leaving the conversation, or turning off the preference also stops dictation.
+
+The microphone starts only when you press it. Your browser may send audio to its own speech service. PowerToys sends no audio to Pi Roam. Browser recognition may require HTTPS or localhost, permission and a connection to the speech service. Use your device’s keyboard dictation if the browser lacks support. On phones, if other controls push **Dictate** into **More**, closing that menu stops dictation. Use an inline microphone on a wider screen or your device’s keyboard dictation.
+
+Dictation uses the composer controls in Pi Roam 1.12 or later. The Web Speech API approach is adapted from [Pepijn Senders’ Voice plugin](https://github.com/PepijnSenders/pi-roam-plugins/tree/9fe38debd781c480f26e82edeb9c0afe678f204c/voice) (MIT).
+
 ## Resize the compose box
 
 Turn on **Enable resizable compose box**. Drag the handle above the compose box in a session or on the start screen. The minimum height is 32 pixels on narrow screens and 34 pixels at widths of 1,024 pixels or more. The maximum is half the window height or 520 pixels, whichever is smaller. The browser remembers your choice across tabs.

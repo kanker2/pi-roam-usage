@@ -1,4 +1,4 @@
-import type { BrowserRecognizer } from "../browser-recognition.ts";
+import type { BrowserRecognizer } from "../voice/browser-recognition.ts";
 
 /** A browser-shaped fake; no permission prompts, audio or network. */
 export function speechFixture(which: "standard" | "prefixed" | "unsupported" | "insecure" = "standard") {
