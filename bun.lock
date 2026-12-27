@@ -72,6 +72,16 @@
         "@earendil-works/pi-roam": "^1.10.0",
       },
     },
+    "plugins/gitea": {
+      "name": "@rcarmo/pi-roam-plugin-gitea",
+      "version": "0.1.0",
+      "devDependencies": {
+        "@earendil-works/pi-roam": "^1.12.0",
+      },
+      "peerDependencies": {
+        "@earendil-works/pi-roam": "^1.10.0",
+      },
+    },
     "plugins/github": {
       "name": "@rcarmo/pi-roam-plugin-github",
       "version": "0.1.6",
@@ -94,7 +104,7 @@
     },
     "plugins/hydra": {
       "name": "pi-roam-hydra",
-      "version": "0.3.2",
+      "version": "0.3.4",
       "devDependencies": {
         "@earendil-works/pi-roam": "^1.11.0",
       },
@@ -536,6 +546,8 @@
     "@rcarmo/pi-roam-plugin-dream": ["@rcarmo/pi-roam-plugin-dream@workspace:plugins/dream"],
 
     "@rcarmo/pi-roam-plugin-editor": ["@rcarmo/pi-roam-plugin-editor@workspace:plugins/editor"],
+
+    "@rcarmo/pi-roam-plugin-gitea": ["@rcarmo/pi-roam-plugin-gitea@workspace:plugins/gitea"],
 
     "@rcarmo/pi-roam-plugin-github": ["@rcarmo/pi-roam-plugin-github@workspace:plugins/github"],
 

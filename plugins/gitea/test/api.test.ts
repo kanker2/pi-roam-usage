@@ -1,0 +1,521 @@
+import assert from "node:assert/strict";
+import dns from "node:dns";
+import { once } from "node:events";
+import { createServer } from "node:https";
+import { test } from "node:test";
+import { ApiError, GiteaApi, inspectCertificate, normalizeOrigin, validateCa } from "../api.ts";
+
+const origin = "https://forge.local:8443";
+const token = "fixture_secret_token";
+const now = Date.parse("2026-12-27T00:00:00Z");
+const repo = (name = "Team/Project", rest: object = {}) => ({
+	full_name: name,
+	private: false,
+	internal: false,
+	description: "Tracked repository",
+	website: "https://project.example",
+	stars_count: 7,
+	has_issues: true,
+	has_pull_requests: true,
+	...rest,
+});
+const issue = (number: number, days: number, pr = false) => ({
+	number,
+	title: `Item ${number}`,
+	created_at: "2026-11-27T11:00:00Z",
+	updated_at: new Date(now - days * 86_400_000).toISOString(),
+	pull_request: pr ? { merged: false } : null,
+	repository: { full_name: "Team/Project" },
+});
+const error = (kind: ApiError["kind"]) => (failure: unknown) => failure instanceof ApiError && failure.kind === kind;
+const result = (data: unknown, status = 200, total?: number) =>
+	Response.json(data, {
+		status,
+		...(total !== undefined && { headers: { "x-total-count": String(total) } }),
+	});
+
+type Step = (url: URL, init: RequestInit) => Response | Promise<Response>;
+function fixture(...steps: Step[]) {
+	const requests: { url: URL; init: RequestInit }[] = [];
+	const api = new GiteaApi(origin, token, (async (input, init) => {
+		const url = new URL(String(input));
+		requests.push({ url, init: init ?? {} });
+		return steps[requests.length - 1](url, init ?? {});
+	}) as typeof fetch);
+	return { api, requests };
+}
+
+function checkTransport(init: RequestInit, auth: boolean) {
+	assert.equal(init.redirect, "error");
+	assert.equal(init.credentials, "omit");
+	assert.equal(init.cache, "no-store");
+	const headers = new Headers(init.headers);
+	assert.equal(headers.get("authorization"), auth ? `token ${token}` : null);
+	assert.equal(headers.get("accept"), "application/json");
+	assert.ok(init.signal instanceof AbortSignal);
+}
+
+test("normalizes operator-configured DNS HTTPS origins including .local", () => {
+	assert.equal(normalizeOrigin("HTTPS://Forge.LOCAL:443/"), "https://forge.local");
+	assert.equal(normalizeOrigin(origin), origin);
+	for (const value of [
+		"http://forge.local",
+		"https://localhost",
+		"https://forge.localhost",
+		"https://forge.local:0",
+		"https://forge.local/path",
+		"https://forge.local\n",
+		"https://forge.local/?",
+		"https://forge.local/#",
+		"https://a@forge.local",
+		"https://metadata.google.internal",
+		"https://127.0.0.1",
+		"https://0x7f000001",
+		"https://[::1]",
+		"https://forge%2elocal",
+		"https://forge..local",
+		"https://forge.local.",
+	]) {
+		assert.throws(() => normalizeOrigin(value), error("invalid"), value);
+	}
+	assert.throws(() => new GiteaApi(origin, `${token}\n`), error("invalid"));
+});
+
+test("uses /user and pages accessible repositories without following Link or trusting a short page", async () => {
+	const { api, requests } = fixture(
+		() => result({ login: "Some.User" }),
+		() => Response.json([repo("Org/B")], { headers: { link: '<https://elsewhere.example>; rel="next"' } }),
+		() => result([repo("Org/a", { private: true, website: "javascript:alert(1)" })]),
+		() => result([]),
+	);
+	assert.equal(await api.account(), "Some.User");
+	assert.deepEqual(await api.discover(), [
+		{ name: "Org/a", public: false, description: "Tracked repository", website: "" },
+		{ name: "Org/B", public: false, description: "Tracked repository", website: "https://project.example" },
+	]);
+	assert.deepEqual(
+		requests.map(({ url }) => url.pathname + url.search),
+		[
+			"/api/v1/user",
+			"/api/v1/user/repos?limit=50&page=1",
+			"/api/v1/user/repos?limit=50&page=2",
+			"/api/v1/user/repos?limit=50&page=3",
+		],
+	);
+	for (const { url, init } of requests) {
+		assert.equal(url.origin, origin);
+		checkTransport(init, true);
+	}
+});
+
+test("collects both item kinds, bounds results to the recent window, and checks public access anonymously", async () => {
+	const { api, requests } = fixture(
+		() => result(repo()),
+		() => result([issue(1, 2), issue(4, 31)], 200, 3),
+		() => result([issue(2, 1, true)], 200, 3),
+		() => result(repo()),
+	);
+	const summary = await api.collect("team/project", now);
+	assert.deepEqual(summary, {
+		repo: {
+			name: "Team/Project",
+			public: true,
+			description: "Tracked repository",
+			website: "https://project.example",
+		},
+		items: [2, 1].map((number) => ({
+			number,
+			pr: number === 2,
+			title: `Item ${number}`,
+			created: Date.parse("2026-11-27T11:00:00Z"),
+			updated: now - (number === 2 ? 1 : 2) * 86_400_000,
+		})),
+		stars: 7,
+		partial: false,
+	});
+	assert.equal(requests[1].url.searchParams.get("state"), "all");
+	assert.equal(requests[1].url.searchParams.get("since"), "2026-11-27T00:00:00.000Z");
+	assert.equal(requests[3].url.pathname, "/api/v1/repos/Team/Project");
+	checkTransport(requests[3].init, false);
+});
+
+test("marks capped or repeated pagination partial and does not limit discovery silently", async () => {
+	const privateRepo = () => result(repo(undefined, { private: true, stars_count: undefined }));
+	const next = (url: URL) => result([issue(Number(url.searchParams.get("page")), 1)]);
+	const capped = fixture(privateRepo, ...Array.from({ length: 20 }, () => next));
+	const summary = await capped.api.collect("Team/Project", now);
+	assert.equal(summary.items.length, 20);
+	assert.equal(summary.partial, true);
+	assert.equal(summary.stars, null);
+	const repeat = fixture(
+		privateRepo,
+		() => result([issue(1, 2)]),
+		() => result([issue(1, 1)]),
+	);
+	const repeated = await repeat.api.collect("Team/Project", now);
+	assert.equal(repeated.partial, true);
+	assert.equal(repeated.items.length, 1);
+	assert.equal(repeated.items[0].updated, now - 86_400_000);
+	const discovery = fixture(...Array.from({ length: 2 }, () => () => result([repo()])));
+	await assert.rejects(discovery.api.discover(), error("failed"));
+});
+
+test("missing or disabled issue units make collection incomplete", async () => {
+	for (const flags of [
+		{ has_issues: false },
+		{ has_pull_requests: false },
+		{ has_issues: undefined },
+		{ has_pull_requests: undefined },
+	]) {
+		const f = fixture(
+			() => result(repo("Team/Project", flags)),
+			() => result([], 200, 0),
+			() => result(repo()),
+		);
+		assert.equal((await f.api.collect("Team/Project", now)).partial, true);
+	}
+});
+
+test("fails closed for missing visibility flags, private or internal repos, and unavailable anonymous access", async () => {
+	for (const flags of [{ private: true }, { internal: true }, { internal: undefined }]) {
+		const { api, requests } = fixture(
+			() => result(repo(undefined, flags)),
+			() => result([]),
+		);
+		assert.equal((await api.collect("Team/Project", now)).repo.public, false);
+		assert.equal(requests.length, 2);
+	}
+	for (const status of [401, 403, 404, 429]) {
+		const { api } = fixture(
+			() => result(repo()),
+			() => result([]),
+			() => result({ error: token }, status),
+		);
+		assert.equal((await api.collect("Team/Project", now)).repo.public, false);
+	}
+	const broken = fixture(
+		() => result(repo(undefined, { private: true })),
+		() => result({ error: token }, 404),
+	);
+	await assert.rejects(broken.api.collect("Team/Project", now), error("missing"));
+	const disabled = fixture(() =>
+		result(repo(undefined, { private: true, has_issues: false, has_pull_requests: false })),
+	);
+	assert.equal((await disabled.api.collect("Team/Project", now)).partial, true);
+	assert.equal(disabled.requests.length, 1);
+});
+
+test("rechecks the repo and matching issue or PR anonymously at Send time", async () => {
+	const make = (item: Step) => fixture(() => result(repo()), item);
+	const accepted = make(() => result(issue(1, 1, true)));
+	assert.equal(await accepted.api.publicItem("Team/Project", 1, true), true);
+	assert.deepEqual(
+		accepted.requests.map(({ url }) => url.pathname),
+		["/api/v1/repos/Team/Project", "/api/v1/repos/Team/Project/issues/1"],
+	);
+	for (const { init } of accepted.requests) checkTransport(init, false);
+	for (const item of [
+		result(issue(2, 1, true)),
+		result(issue(1, 1)),
+		result({ ...issue(1, 1, true), repository: { full_name: "Team/Other" } }),
+		result({}, 403),
+		result({}, 404),
+		result({}, 302),
+	]) {
+		assert.equal(await make(() => item).api.publicItem("Team/Project", 1, true), false);
+	}
+	const privateRepo = fixture(() => result(repo(undefined, { internal: true })));
+	assert.equal(await privateRepo.api.publicItem("Team/Project", 1, true), false);
+	assert.equal(privateRepo.requests.length, 1);
+});
+
+test("personal, organization, fork and metadata operations send only allowlisted fields", async () => {
+	const { api, requests } = fixture(
+		() => result({ login: "Me" }),
+		() => result(repo("Me/created", { private: true }), 201),
+		() => result({ login: "Me" }),
+		() => result(repo("Team/created", { private: true }), 201),
+		() => result({ login: "Me" }),
+		() => result(repo("Team/forked"), 202),
+		() => result(repo()),
+		() => result(repo()),
+		() => result({ login: "Me" }),
+		() => result(repo("Me/copy"), 202),
+	);
+	assert.equal(
+		await api.write({ kind: "create", owner: "me", name: "created", description: "Description" }),
+		"Me/created",
+	);
+	assert.equal(await api.write({ kind: "create", owner: "Team", name: "created" }), "Team/created");
+	assert.equal(
+		await api.write({ kind: "fork", owner: "Team", name: "forked", source: "Upstream/source" }),
+		"Team/forked",
+	);
+	assert.equal(
+		await api.write({
+			kind: "edit",
+			owner: "Team",
+			name: "Project",
+			description: "",
+			website: "https://example.net/site",
+			expectedDescription: "Tracked repository",
+			expectedWebsite: "https://project.example",
+		}),
+		"Team/Project",
+	);
+	assert.equal(await api.write({ kind: "fork", owner: "Me", name: "copy", source: "Upstream/source" }), "Me/copy");
+	assert.deepEqual(
+		requests
+			.filter(({ init }) => init.method !== "GET")
+			.map(({ url, init }) => [init.method, url.pathname, JSON.parse(String(init.body))]),
+		[
+			["POST", "/api/v1/user/repos", { name: "created", private: true, description: "Description" }],
+			["POST", "/api/v1/orgs/Team/repos", { name: "created", private: true }],
+			["POST", "/api/v1/repos/Upstream/source/forks", { name: "forked", organization: "Team" }],
+			["PATCH", "/api/v1/repos/Team/Project", { description: "", website: "https://example.net/site" }],
+			["POST", "/api/v1/repos/Upstream/source/forks", { name: "copy" }],
+		],
+	);
+});
+
+test("validates canonical names, response identity and privacy; never retries a write", async () => {
+	const { api, requests } = fixture();
+	const edit = {
+		kind: "edit",
+		owner: "Team",
+		name: "Project",
+		description: "a",
+		expectedDescription: "Tracked repository",
+	} as const;
+	for (const name of [
+		"Team/a%2Fb",
+		"Team/..",
+		"Team/a/b",
+		"Team/repo.git",
+		"Team/repo\n",
+		"https://forge.local/Team/Project",
+		"Team/a?b",
+	]) {
+		await assert.rejects(api.collect(name, now), error("invalid"));
+	}
+	await assert.rejects(api.write({ ...edit, website: "https://secret@somewhere.example" }), error("invalid"));
+	const visibility = { ...edit, private: false };
+	await assert.rejects(api.write(visibility), error("invalid"));
+	await assert.rejects(api.write({ ...edit, kind: "fork", source: "Team/Project" }), error("invalid"));
+	assert.equal(requests.length, 0);
+	const mismatched = fixture(() => result(repo("Team/Other")));
+	await assert.rejects(mismatched.api.write(edit), error("invalid"));
+	assert.equal(mismatched.requests.length, 1);
+	const madePublic = fixture(
+		() => result({ login: "Team" }),
+		() => result(repo(), 201),
+	);
+	await assert.rejects(
+		madePublic.api.write({ kind: "create", owner: "Team", name: "Project", description: "a" }),
+		error("invalid"),
+	);
+	assert.equal(madePublic.requests.length, 2);
+	for (const [status, kind] of [
+		[401, "denied"],
+		[403, "denied"],
+		[404, "missing"],
+		[409, "conflict"],
+		[500, "failed"],
+	] as const) {
+		const refused = fixture(() => result({ message: token }, status));
+		await assert.rejects(refused.api.write(edit), error(kind));
+		assert.equal(refused.requests.length, 1);
+	}
+});
+
+test("metadata baseline is verified immediately before PATCH and a conflict is not retried", async () => {
+	const stale = fixture(() => result(repo("Team/Project", { description: "Changed elsewhere" })));
+	await assert.rejects(
+		stale.api.write({
+			kind: "edit",
+			owner: "Team",
+			name: "Project",
+			description: "New",
+			expectedDescription: "Tracked repository",
+		}),
+		error("conflict"),
+	);
+	assert.equal(stale.requests.length, 1);
+	assert.equal(stale.requests[0].init.method, "GET");
+	const fresh = fixture(
+		() => result(repo()),
+		() => result(repo()),
+	);
+	await fresh.api.write({
+		kind: "edit",
+		owner: "Team",
+		name: "Project",
+		description: "New",
+		expectedDescription: "Tracked repository",
+	});
+	assert.deepEqual(
+		fresh.requests.map(({ init }) => init.method),
+		["GET", "PATCH"],
+	);
+});
+
+test("rate headers prevent new attempts only in the affected client and auth bucket", async () => {
+	const { api, requests } = fixture(() => new Response(token, { status: 429, headers: { "retry-after": "60" } }));
+	const rate = (e: unknown) =>
+		e instanceof ApiError && e.kind === "rate" && typeof e.retryAt === "number" && e.retryAt > Date.now();
+	await assert.rejects(api.account(), rate);
+	await assert.rejects(api.discover(), rate);
+	assert.equal(requests.length, 1);
+	const spared = fixture(() => result({ login: "Other" }));
+	assert.equal(await spared.api.account(), "Other");
+	const exhausted = fixture(() =>
+		Response.json(
+			{ login: "Alice" },
+			{ headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(Math.ceil(Date.now() / 1000) + 60) } },
+		),
+	);
+	assert.equal(await exhausted.api.account(), "Alice");
+	await assert.rejects(exhausted.api.account(), rate);
+	assert.equal(exhausted.requests.length, 1);
+});
+
+test("refuses redirects, caps response reads and redacts transport and response secrets", async () => {
+	for (const step of [
+		() => {
+			throw new Error(`Sensitive fetch failure ${token}`);
+		},
+		() => new Response(token, { status: 302, headers: { location: "https://unrelated.example" } }),
+		() => {
+			const response = result({ login: "Alice" });
+			Object.defineProperty(response, "redirected", { value: true });
+			return response;
+		},
+	]) {
+		const { api, requests } = fixture(step);
+		await assert.rejects(api.account(), { name: "ApiError", message: "Gitea request failed" });
+		assert.equal(requests.length, 1);
+	}
+	for (const step of [
+		() => new Response(token),
+		() => result({ login: token }),
+		() => new Response("1".repeat(2 * 1024 * 1024 + 1)),
+	]) {
+		await assert.rejects(fixture(step).api.account(), {
+			name: "ApiError",
+			message: "Invalid Gitea request or response",
+		});
+	}
+	const cancelled = fixture();
+	await assert.rejects(cancelled.api.account(AbortSignal.abort(token)), error("failed"));
+	assert.equal(cancelled.requests.length, 0);
+});
+
+// Public test fixture key: never use outside this loopback TLS test.
+const testKey = `-----BEGIN PRIVATE KEY-----
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg2xetW2N4Pr7c46sl
+IPXCa0FDt8LERsJb6GipfTZZELqhRANCAATdSal1dosBKsOO7lRO1/GovhkrkxhW
+g4y/CyHG6mY6a/Wa+RJ291FJXii+7A7CcA623EiEK7Epa5dVWkllQ3gO
+-----END PRIVATE KEY-----
+`;
+const testCertificate = `-----BEGIN CERTIFICATE-----
+MIIBQzCB6aADAgECAgEBMAoGCCqGSM49BAMCMBYxFDASBgNVBAMMC2ZvcmdlLmxv
+Y2FsMB4XDTIwMDEwMTAwMDAwMFoXDTQ5MDEwMTAwMDAwMFowFjEUMBIGA1UEAwwL
+Zm9yZ2UubG9jYWwwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAATdSal1dosBKsOO
+7lRO1/GovhkrkxhWg4y/CyHG6mY6a/Wa+RJ291FJXii+7A7CcA623EiEK7Epa5dV
+WkllQ3gOoygwJjAWBgNVHREEDzANggtmb3JnZS5sb2NhbDAMBgNVHRMBAf8EAjAA
+MAoGCCqGSM49BAMCA0kAMEYCIQCJd0ZVlUGpLx9eqpyhAkmWzj5yt/jVnd4gjmbJ
+LHa/MAIhANCw20kCC2wHCSsmBkFVXbDCyRfSUFhnBrEvzUarUeeK
+-----END CERTIFICATE-----
+`;
+const rotatedCertificate = `-----BEGIN CERTIFICATE-----
+MIIBcTCCARagAwIBAgIBQjAKBggqhkjOPQQDAjAuMSwwKgYDVQQDDCNGaXh0dXJl
+IGxvY2FsIGNlcnRpZmljYXRlIGF1dGhvcml0eTAeFw0yMDAxMDEwMDAwMDBaFw00
+OTAxMDEwMDAwMDBaMBYxFDASBgNVBAMMC2ZvcmdlLmxvY2FsMFkwEwYHKoZIzj0C
+AQYIKoZIzj0DAQcDQgAE3UmpdXaLASrDju5UTtfxqL4ZK5MYVoOMvwshxupmOmv1
+mvkSdvdRSV4ovuwOwnAOttxIhCuxKWuXVVpJZUN4DqM9MDswFgYDVR0RBA8wDYIL
+Zm9yZ2UubG9jYWwwDAYDVR0TAQH/BAIwADATBgNVHSUEDDAKBggrBgEFBQcDATAK
+BggqhkjOPQQDAgNJADBGAiEA/Dk/kcqxkt5wViVjR2Qi2riTohKFjVU4KJZGTKgh
+bHoCIQCJGYqvkIb9g35LG/vDz7csUnQLaC0D/xiy5g5Q1vnZXQ==
+-----END CERTIFICATE-----
+`;
+
+test("captures a self-signed hostname certificate without HTTP and pins it on verified TLS", async (t) => {
+	// The fixture is independent of machine DNS and external networking.
+	t.mock.method(dns, "lookup", (_host: string, options: { all?: boolean }, callback: (...args: unknown[]) => void) => {
+		if (options.all) callback(null, [{ address: "127.0.0.1", family: 4 }]);
+		else callback(null, "127.0.0.1", 4);
+	});
+	let count = 0;
+	let auth: string | undefined;
+	let redirect = false;
+	const server = createServer({ cert: testCertificate, key: testKey }, (request, response) => {
+		count++;
+		auth = request.headers.authorization;
+		if (redirect) {
+			response.writeHead(307, { location: "/api/v1/user" }).end();
+			return;
+		}
+		const data = request.url?.endsWith("/issues/1")
+			? issue(1, 1, true)
+			: request.url?.endsWith("/user")
+				? { login: "Tester" }
+				: repo();
+		response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(data));
+	});
+	server.listen(0, "127.0.0.1");
+	await once(server, "listening");
+	t.after(async () => {
+		await new Promise<void>((resolve, reject) => server.close((e) => (e ? reject(e) : resolve())));
+	});
+	const address = server.address();
+	assert.ok(address && typeof address !== "string");
+	const instance = `https://forge.local:${address.port}`;
+	const wrong = `https://other.local:${address.port}`;
+	assert.throws(() => validateCa(`${testCertificate}${testKey}`), error("invalid"));
+	assert.throws(() => validateCa(testKey), error("invalid"));
+	await assert.rejects(inspectCertificate(wrong), error("invalid"));
+	await assert.rejects(inspectCertificate(instance, AbortSignal.abort(token)), error("failed"));
+	const pin = await inspectCertificate(instance);
+	assert.match(pin.fingerprint, /^(?:[\dA-F]{2}:){31}[\dA-F]{2}$/);
+	assert.equal(pin.ca, validateCa(testCertificate));
+	assert.equal(count, 0);
+	await assert.rejects(new GiteaApi(wrong, token, undefined, pin.ca).account(), error("failed"));
+	assert.equal(count, 0);
+	const pinned = new GiteaApi(instance, token, undefined, pin.ca);
+	assert.equal(await pinned.account(), "Tester");
+	assert.equal(auth, `token ${token}`);
+	const anonymous = new GiteaApi(instance, "", undefined, pin.ca);
+	assert.equal(await anonymous.publicItem("Team/Project", 1, true), true);
+	assert.equal(auth, undefined);
+	await assert.rejects(anonymous.account(), error("denied"));
+	assert.equal(count, 3);
+	redirect = true;
+	await assert.rejects(pinned.account(), error("failed"));
+	assert.equal(count, 4);
+	server.setSecureContext({ cert: rotatedCertificate, key: testKey });
+	await assert.rejects(pinned.account(), error("failed"));
+	assert.equal(count, 4);
+	// This replacement is signed by a private CA; the server sends just the
+	// leaf and the test does not install its issuer in the system trust store.
+	const replacement = await inspectCertificate(instance);
+	assert.notEqual(replacement.fingerprint, pin.fingerprint);
+	assert.equal(count, 4);
+	redirect = false;
+	assert.equal(await new GiteaApi(instance, token, undefined, replacement.ca).account(), "Tester");
+	assert.equal(count, 5);
+});
+
+test("shortens cached issue titles only after checking the full title for credentials", async () => {
+	const meta = () => result(repo(undefined, { private: true }));
+	const title = `${"a".repeat(278)}🪴${"b".repeat(512)}`;
+	const safe = fixture(meta, () => result([{ ...issue(1, 1), title }], 200, 1));
+	const row = await safe.api.collect("Team/Project", now);
+	assert.equal(row.items[0]?.title.length, 280);
+	assert.ok(row.items[0]?.title.isWellFormed());
+	assert.ok(row.items[0]?.title.endsWith("…"));
+	const echoed = fixture(meta, () => result([{ ...issue(1, 1), title: `${title} ${token}` }], 200, 1));
+	await assert.rejects(
+		echoed.api.collect("Team/Project", now),
+		(e: unknown) => error("invalid")(e) && !String(e).includes(token),
+	);
+});

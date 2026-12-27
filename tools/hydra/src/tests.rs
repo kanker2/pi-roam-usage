@@ -87,7 +87,17 @@ fn retry_delay_is_bounded_and_grows_to_cap() {
 }
 
 async fn login(endpoint: &Endpoint, addr: &EndpointAddr, ticket: &[u8]) -> Result<Connection> {
-    timeout(WAIT, dial(endpoint, addr.clone(), SLOT, ticket)).await?
+    timeout(
+        WAIT,
+        dial(
+            endpoint,
+            addr.clone(),
+            SLOT,
+            ticket,
+            &mut GuestStage::Connect,
+        ),
+    )
+    .await?
 }
 
 async fn local(path: &Path, payload: &[u8]) -> UnixStream {
@@ -137,7 +147,7 @@ async fn loopback() -> Result<()> {
     let loc = tmp.0.join("connect");
     let socket = UnixListener::bind(&loc)?;
     let parent = Arc::new(Parent::new(State::open(&tmp.0)?)?);
-    let parent_task = tokio::spawn(run_parent(server.clone(), socket, parent.clone()));
+    let parent_task = tokio::spawn(run_parent(server.clone(), socket, parent.clone(), false));
 
     let service_path = tmp.0.join("service");
     let service = UnixListener::bind(&service_path)?;
@@ -237,6 +247,7 @@ async fn probes_do_not_compete_with_command_streams() -> Result<()> {
             headers.clone().try_acquire_owned()?,
             channels.clone(),
             probes.clone(),
+            || RelayHealth::Disabled,
         )
         .await?;
         let mut reply = String::new();

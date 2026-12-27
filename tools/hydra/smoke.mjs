@@ -20,6 +20,10 @@ const shell = "/bin/bash";
 const bundle = resolve(process.argv[2]);
 const binary = join(dir, "pi-roam-hydra");
 const children = new Set();
+const guestLog = new WeakMap();
+const maxGuestLog = 8192;
+// Allow a slow first dial to use its 10-second budget and retry.
+const guestLogAttempts = 500;
 const relayFixture = process.argv[3];
 let relay;
 async function testRoute() {
@@ -31,7 +35,14 @@ async function testRoute() {
 	return url;
 }
 function start(...args) {
-	const p = spawn(binary, args, { stdio: "ignore" });
+	const guest = args[0] === "agent";
+	const p = spawn(binary, args, { stdio: ["ignore", "ignore", guest ? "pipe" : "ignore"] });
+	if (guest) {
+		guestLog.set(p, "");
+		p.stderr.setEncoding("utf8").on("data", (text) => {
+			guestLog.set(p, (guestLog.get(p) + text).slice(-maxGuestLog));
+		});
+	}
 	children.add(p);
 	p.on("exit", () => children.delete(p));
 	return p;
@@ -58,18 +69,65 @@ async function wait(check, attempts = 100) {
 	}
 	throw new Error("Hydra fixture timed out");
 }
-async function pathStatus(parent, slot) {
+async function localQuery(parent, request) {
 	const client = createConnection(join(parent, "connect"));
 	client.setTimeout(1500, () => client.destroy(new Error("path query timed out")));
 	try {
-		client.write(`?${slot}`);
+		client.write(request);
 		let result = "";
-		for await (const data of client) result += data;
-		assert.match(result, /^(offline|connecting|relay|direct)\n$/);
-		return result.trim();
+		for await (const data of client) {
+			result += data;
+			assert.ok(result.length <= 512, "oversize diagnostic reply");
+		}
+		return result;
 	} finally {
 		client.destroy();
 	}
+}
+async function pathStatus(parent, slot) {
+	const result = await localQuery(parent, `?${slot}`);
+	assert.match(result, /^(offline|connecting|relay|direct)\n$/);
+	return result.trim();
+}
+async function enrolment(parent) {
+	const result = await localQuery(parent, "!");
+	const names = [
+		"retry_sent",
+		"retry_failed",
+		"handshake_full",
+		"handshake_failed",
+		"handshake_complete",
+		"hello_full",
+		"hello_failed",
+		"claim_failed",
+		"ack_failed",
+		"ack_sent",
+	];
+	// Verify the entire output schema, without printing a nonconforming response.
+	const rows = result.split("\n");
+	assert.ok(/^relay=(disabled|pending|ready)$/.test(rows[0]));
+	assert.equal(rows.length, names.length + 2);
+	assert.equal(rows.at(-1), "");
+	const counters = names.map((key, index) => {
+		const line = rows[index + 1];
+		assert.ok(new RegExp(`^${key}=[0-9]{1,20}$`).test(line));
+		return [key, Number(line.slice(key.length + 1))];
+	});
+	return { relay: rows[0].slice(6), ...Object.fromEntries(counters) };
+}
+function guestEvent(child, stage, outcome) {
+	const log = guestLog.get(child);
+	const lines = log.split("\n").slice(0, -1);
+	assert.ok(
+		lines.every((line) =>
+			/^Hydra: relay=(disabled|pending|ready) stage=(offer|connect|hello|acknowledgement|persist|link) outcome=(failed|timeout|paired|closed)(; retrying)?$/.test(
+				line,
+			),
+		),
+		"guest diagnostics must use only fixed labels",
+	);
+	const event = ` stage=${stage} outcome=${outcome}`;
+	return lines.some((line) => line.endsWith(event) || line.endsWith(`${event}; retrying`));
 }
 const server = createServer((s) => {
 	s.on("error", () => s.destroy());
@@ -124,18 +182,33 @@ try {
 		if (secret) await writeFile(join(path, "invite"), secret);
 		return start("agent", path, relayFixture ? "relay-only" : "127.0.0.1:0", socket);
 	}
+	const relayState = relayFixture ? "ready" : "disabled";
+	await wait(async () => (await enrolment(parent)).relay === relayState);
+	const invalidOffer = await agent("invalid-offer", "not an invitation");
+	await wait(() => guestEvent(invalidOffer, "offer", "failed"));
+	await stop(invalidOffer);
+	assert.equal((await enrolment(parent)).handshake_complete, 0);
 	await utimes(ticket, 0, 0);
 	const expired = await agent("expired", grant);
-	await delay(500);
+	await wait(() => guestEvent(expired, "acknowledgement", "failed"), guestLogAttempts);
 	await stop(expired);
 	assert.ok(!(await exists(pin)));
 	await utimes(ticket, new Date(), new Date());
 	const wrong = await agent("wrong", "a".repeat(64));
-	await delay(500);
+	await wait(() => guestEvent(wrong, "acknowledgement", "failed"), guestLogAttempts);
 	await stop(wrong);
 	assert.ok(!(await exists(pin)));
+	const refused = await enrolment(parent);
+	assert.equal(refused.relay, relayState);
+	assert.ok(refused.claim_failed >= 2);
+	assert.equal(refused.ack_sent, 0);
 	const first = await agent("a", grant);
-	await wait(async () => !(await exists(join(link, "invite"))));
+	await wait(() => guestEvent(first, "persist", "paired"), guestLogAttempts);
+	assert.ok(!(await exists(join(link, "invite"))));
+	await wait(async () => (await enrolment(parent)).ack_sent === 1);
+	const admitted = await enrolment(parent);
+	assert.ok(admitted.handshake_complete > refused.handshake_complete);
+	assert.equal(admitted.ack_sent, 1);
 	const peer = await readFile(pin, "utf8");
 	assert.ok(!(await exists(ticket)));
 	await stop(first);

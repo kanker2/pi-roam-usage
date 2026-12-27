@@ -181,6 +181,18 @@ export const ICON_ITEMS: readonly IconManifestItem[] = [
 		...itemPaths("github"),
 	},
 	{
+		slug: "gitea",
+		title: "Gitea Tracker",
+		pluginName: "rcarmo.gitea",
+		issueNumber: 293,
+		tier: "tier2",
+		tierLabel: "OBS",
+		roamManifestIcon: "cloud_sync",
+		subtitle: "Self-hosted repository activity",
+		summary: "Recent issues and pull requests, daily observations, and confirmed repository changes on a configured Gitea instance.",
+		...itemPaths("gitea"),
+	},
+	{
 		slug: "usage",
 		title: "Usage",
 		pluginName: "rcarmo.usage",
@@ -716,6 +728,24 @@ export const ICON_SPECS: Record<string, IconGeometrySpec> = {
 					[1, 1, "cyan"],
 					[1, 2, "green"],
 					[0, 2, "green"],
+				],
+			},
+		],
+	},
+	gitea: {
+		wire: [
+			`<path d="M15 20H40V34A10 10 0 0 1 30 44H25A10 10 0 0 1 15 34ZM40 24H46A6 6 0 0 1 46 36H40M14 48H42"/>`,
+			`<path d="M22.5 29V37M22.5 33H32.5V29"/>`,
+		],
+		groups: [
+			{
+				originX: 20.5,
+				originY: 25,
+				cellSize: 4,
+				cells: [
+					[0, 0, "green"],
+					[0, 2, "cyan"],
+					[2, 0, "green"],
 				],
 			},
 		],

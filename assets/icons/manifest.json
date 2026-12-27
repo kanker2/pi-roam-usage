@@ -145,6 +145,20 @@
       "darkAssetPath": "assets/icons/dark/github.svg"
     },
     {
+      "slug": "gitea",
+      "title": "Gitea Tracker",
+      "pluginName": "rcarmo.gitea",
+      "issueNumber": 293,
+      "tier": "tier2",
+      "tierLabel": "OBS",
+      "roamManifestIcon": "cloud_sync",
+      "subtitle": "Self-hosted repository activity",
+      "summary": "Recent issues and pull requests, daily observations, and confirmed repository changes on a configured Gitea instance.",
+      "assetPath": "assets/icons/gitea.svg",
+      "lightAssetPath": "assets/icons/light/gitea.svg",
+      "darkAssetPath": "assets/icons/dark/gitea.svg"
+    },
+    {
       "slug": "usage",
       "title": "Usage",
       "pluginName": "rcarmo.usage",

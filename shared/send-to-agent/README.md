@@ -29,6 +29,10 @@ For repeated buttons, call `const send = usePaneSend(target)` once in the parent
 
 For a snapshot with a time limit, remove its control when the limit is reached, even if the preview is open. Pass `expiresAt` (Unix milliseconds) to reject opening or sending if a browser delays the expiry timer.
 
+Supply `guard={{ authorize, denied }}` when sharing requires a live check, as in [Gitea Tracker](../../plugins/gitea/). Capture the reviewed item and source binding in `authorize`. Before **Send** or **Post to chat**, the control waits for the guard while disabling repeat submission. A refusal or failed check shows the translated `denied` message and sends nothing. Closing the preview, losing Send access or reaching the expiry while the check is pending also prevents submission. Key the control by source binding or unmount it when access or the reviewed selection changes. Set `allowNote={false}` to share just the snapshot without a note.
+
+If the pane removes expired actions, call `usePaneSendDeadline` from `use-deadline.ts` with the earliest remaining deadline. GitHub Tracker and Gitea Tracker use it to close previews at expiry without waiting for the label refresh. The pane still decides which actions qualify.
+
 For structured submissions, retain the plugin’s own permission checks, revision checks and retry protocol. [Plan](../../plugins/plan/) and [System Map](../../plugins/systemmap/) need more than a text snapshot.
 
 ## Test the boundary
