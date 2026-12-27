@@ -23,8 +23,93 @@ const settingsFields = { repos: arr(str({ max: 201 }), { max: LIMIT }), enabled:
 const settings = obj(settingsFields);
 const binding = str({ max: 64 });
 export type Settings = Static<typeof settings>;
-const item = obj({ number: int(), pr: bool(), title: str(), updated: int(), created: int() });
+export const ACTIVITY_LIMIT = 5;
+export const DETAIL_LIMIT = 12;
+export const DIFF_BYTES = 128 * 1024;
+export const DIFF_LINES = 2000;
+const count = int({ min: 0 });
+const itemState = union([lit("open"), lit("closed"), lit("draft"), lit("merged")]);
+const item = obj({
+	number: int(),
+	pr: bool(),
+	title: str(),
+	updated: int(),
+	created: int(),
+	state: opt(itemState),
+	comments: opt(count),
+});
 export type Item = Static<typeof item>;
+const commits = obj({
+	branch: str({ max: 1024 }),
+	rows: arr(obj({ sha: str({ max: 64 }), author: opt(str({ max: 100 })), title: str({ max: 280 }), at: int() }), {
+		max: ACTIVITY_LIMIT,
+	}),
+});
+const releases = arr(obj({ id: int(), tag: str({ max: 280 }), title: str({ max: 280 }), at: int() }), {
+	max: ACTIVITY_LIMIT,
+});
+export type Commits = Static<typeof commits>;
+export type Releases = Static<typeof releases>;
+const selection = obj({ binding, repo: str({ max: 201 }), number: int({ min: 1 }), pr: bool() });
+export type Selection = Static<typeof selection>;
+const diffTarget = union([
+	obj({ binding, repo: str({ max: 201 }), pull: int({ min: 1 }) }),
+	obj({ binding, repo: str({ max: 201 }), commit: str({ min: 40, max: 64 }) }),
+]);
+export type DiffTarget = Static<typeof diffTarget>;
+const gitRef = obj({ ref: opt(str({ max: 1024 })), sha: opt(str({ max: 64 })), repo: opt(str({ max: 201 })) });
+const details = obj({
+	pull: opt(
+		obj({
+			base: opt(gitRef),
+			head: opt(gitRef),
+			mergeBase: opt(str({ max: 64 })),
+			files: opt(count),
+			additions: opt(count),
+			deletions: opt(count),
+		}),
+	),
+	description: str({ max: 4000 }),
+	comments: opt(
+		obj({
+			rows: arr(obj({ id: int(), author: opt(str({ max: 100 })), body: str({ max: 1200 }), at: int() }), {
+				max: DETAIL_LIMIT,
+			}),
+			total: opt(count),
+		}),
+	),
+	reviews: opt(
+		obj({
+			rows: arr(
+				obj({
+					id: int(),
+					author: opt(str({ max: 100 })),
+					state: str({ max: 40 }),
+					at: opt(int()),
+					comments: opt(count),
+					dismissed: bool(),
+				}),
+				{ max: DETAIL_LIMIT },
+			),
+			total: opt(count),
+		}),
+	),
+	files: opt(
+		obj({
+			rows: arr(
+				obj({
+					name: str({ max: 512 }),
+					status: opt(str({ max: 40 })),
+					additions: opt(count),
+					deletions: opt(count),
+				}),
+				{ max: DETAIL_LIMIT },
+			),
+			total: opt(count),
+		}),
+	),
+});
+export type ItemDetails = Static<typeof details>;
 const sample = union([int(), nul()]);
 const daily = obj({ day: int(), stars: sample, observed: bool(), issues: sample, pulls: sample });
 export type Daily = Static<typeof daily>;
@@ -33,6 +118,8 @@ const repo = obj({
 	at: int(),
 	active: int(),
 	items: arr(item),
+	commits: opt(commits),
+	releases: opt(releases),
 	days: arr(daily),
 	partial: bool(),
 	clipped: bool(),
@@ -82,10 +169,9 @@ export const Tracker = giteaPlugin.remote("tracker", {
 			}),
 			str(),
 		),
-		checkPublic: method(
-			obj({ binding: str({ max: 64 }), repo: str({ max: 201 }), number: int({ min: 1 }), pr: bool() }),
-			bool(),
-		),
+		checkPublic: method(selection, bool()),
+		details: method(selection, details),
+		diff: method(diffTarget, str({ max: DIFF_BYTES })),
 		discover: method(obj({ force: bool() }), arr(str())),
 		configure: method(obj({ ...settingsFields, binding, revision: int({ min: 0 }) }), bool()),
 		refresh: method(obj({}), bool()),
@@ -104,12 +190,18 @@ export const GiteaPaneClose = giteaPlugin.remote("pane-close", {
 	ticks: { read: { gives: ["requested"] } },
 });
 
+export function recentActivity(row: Repo, now: number): Repo {
+	return {
+		...row,
+		items: row.items.filter((item) => item.updated >= now - DAY),
+		...(row.commits && { commits: { ...row.commits, rows: row.commits.rows.filter(({ at }) => at >= now - DAY) } }),
+		...(row.releases && { releases: row.releases.filter(({ at }) => at >= now - DAY) }),
+	};
+}
+
 export function recent(rows: readonly Repo[], now: number) {
 	return rows
 		.filter((row) => row.active >= now - DAY)
 		.sort((a, b) => b.active - a.active)
-		.map((row) => ({
-			...row,
-			items: row.items.filter((item) => item.updated >= now - DAY).sort((a, b) => b.updated - a.updated),
-		}));
+		.map((row) => recentActivity(row, now));
 }

@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.2.0] - 2026-12-27
+
+- Show issue and pull request state and comment counts, plus recent default-branch commits and published releases where Gitea supplies them.
+- Read selected descriptions, comments, reviews, changed files and pull request base and head in the owner pane. Open bounded, read-only commit and pull request diffs on demand.
+- Group create, fork and edit under **Repository actions**. The pane retains its review and confirmation checks. Sharing still sends only a reviewed public URL after an anonymous check.
+
 ## [0.1.0] - 2026-12-27
 
 - Add an owner-only session pane and repository picker for a configured Gitea instance. Store its access token using Pi Secrets and offer optional certificate pinning through **Allow self-signed TLS**.

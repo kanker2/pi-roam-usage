@@ -4,7 +4,16 @@ import { join } from "node:path";
 import { invalid, PluginError } from "@earendil-works/pi-roam/v1";
 import type { Sealed } from "@earendil-works/pi-roam/v1/server/secrets";
 import { ApiError, type Collected, GiteaApi, inspectCertificate, normalizeOrigin, type Write } from "./api.ts";
-import { DAY, type Daily, type Repo, type Settings, type Snapshot } from "./contract.ts";
+import {
+	DAY,
+	type Daily,
+	type DiffTarget,
+	type Repo,
+	recentActivity,
+	type Selection,
+	type Settings,
+	type Snapshot,
+} from "./contract.ts";
 import { messages } from "./messages.ts";
 import { giteaPlugin } from "./plugin.ts";
 
@@ -18,7 +27,7 @@ type Disk = {
 	rows: Repo[];
 	failed: string[];
 };
-type Client = Pick<GiteaApi, "account" | "collect" | "discover" | "write" | "publicItem"> & {
+type Client = Pick<GiteaApi, "account" | "collect" | "discover" | "write" | "publicItem" | "details" | "diff"> & {
 	readonly rateUntil?: number;
 };
 const hour = 3_600_000;
@@ -72,10 +81,17 @@ export function rowFor(now: number, find: Collected, previous?: Repo): Repo {
 		website: find.repo.website,
 		public: find.repo.public,
 		at: now,
-		active: Math.max(0, ...find.items.map(({ updated }) => updated)),
+		active: Math.max(
+			0,
+			...find.items.map(({ updated }) => updated),
+			...(find.commits?.rows.map(({ at }) => at) ?? []),
+			...(find.releases?.map(({ at }) => at) ?? []),
+		),
 		partial: find.partial,
 		clipped: find.items.length > 300,
 		items: find.items.slice(0, 300),
+		...(find.commits && { commits: find.commits }),
+		...(find.releases && { releases: find.releases }),
 		days,
 	};
 }
@@ -87,6 +103,7 @@ export class Store {
 	#busy = false;
 	#changing = false;
 	#writing = false;
+	#reading = 0;
 	#listing?: Promise<string[]>;
 	#available = new Set<string>();
 	#catalogUntil = 0;
@@ -134,10 +151,9 @@ export class Store {
 			rows: rows
 				.filter((row) => row.at >= now - 30 * DAY)
 				.map((row) => ({
-					...row,
+					...recentActivity(row, now),
 					clipped: row.clipped ?? false,
 					public: row.public === true && this.#fresh.has(keyFor(row.name)) && now - row.at < hour,
-					items: row.items.filter((item) => item.updated >= now - DAY),
 				})),
 		};
 	}
@@ -332,12 +348,17 @@ export class Store {
 	}
 
 	housekeep(now = Date.now()) {
-		const rows = this.#disk.rows
-			.filter((row) => row.at >= now - 30 * DAY)
-			.map((row) => ({ ...row, items: row.items.filter((item) => item.updated >= now - DAY) }));
+		const rows = this.#disk.rows.filter((row) => row.at >= now - 30 * DAY).map((row) => recentActivity(row, now));
 		if (
 			rows.length !== this.#disk.rows.length ||
-			rows.some((row, i) => row.items.length !== this.#disk.rows[i]?.items.length)
+			rows.some((row, i) => {
+				const before = this.#disk.rows[i];
+				return (
+					row.items.length !== before?.items.length ||
+					row.commits?.rows.length !== before?.commits?.rows.length ||
+					row.releases?.length !== before?.releases?.length
+				);
+			})
 		)
 			this.#commit({ ...this.#disk, rows }, now);
 	}
@@ -501,6 +522,77 @@ export class Store {
 		} finally {
 			this.#writing = false;
 		}
+	}
+
+	async #readSelected<T>(
+		binding: string,
+		repo: string,
+		matches: (row: Repo, cutoff: number) => boolean,
+		vault: Vault,
+		signal: AbortSignal | undefined,
+		read: (api: Client, name: string, active: AbortSignal) => Promise<T>,
+	): Promise<T> {
+		const connection = this.#connection(binding);
+		const key = keyFor(repo);
+		const revision = this.#selection;
+		const selected = () => {
+			if (
+				this.#disk.connection?.binding !== binding ||
+				revision !== this.#selection ||
+				!this.#disk.settings.repos.some((name) => keyFor(name) === key) ||
+				this.#disk.failed.some((name) => keyFor(name) === key)
+			)
+				return undefined;
+			const cutoff = Date.now() - DAY;
+			return this.#disk.rows.find((row) => keyFor(row.name) === key && matches(row, cutoff));
+		};
+		const row = selected();
+		if (!row) throw invalid("args", "Choose a current item from a tracked repository.");
+		if (this.#rateUntil > Date.now())
+			throw invalid("args", "Gitea is rate limiting requests. Try again after the listed time.");
+		if (this.#reading >= 4) throw invalid("args", "Wait for an open Gitea read to finish.");
+		const active = AbortSignal.any([this.#active.signal, AbortSignal.timeout(25_000), ...(signal ? [signal] : [])]);
+		this.#reading++;
+		try {
+			const result = await this.#withApi(connection, vault, (api) => {
+				active.throwIfAborted();
+				if (!selected()) throw new ApiError("missing");
+				return read(api, row.name, active);
+			});
+			active.throwIfAborted();
+			if (!selected()) throw new ApiError("missing");
+			return result;
+		} catch (error) {
+			this.#rate(error, binding);
+			throw invalid("args", "Could not read the selected Gitea item.");
+		} finally {
+			this.#reading--;
+		}
+	}
+
+	details({ binding, repo, number, pr }: Selection, vault: Vault, signal?: AbortSignal) {
+		return this.#readSelected(
+			binding,
+			repo,
+			(row, cutoff) => row.items.some((item) => item.number === number && item.pr === pr && item.updated >= cutoff),
+			vault,
+			signal,
+			(api, name, active) => api.details(name, number, pr, active),
+		);
+	}
+
+	diff(target: DiffTarget, vault: Vault, signal?: AbortSignal) {
+		return this.#readSelected(
+			target.binding,
+			target.repo,
+			(row, cutoff) =>
+				"pull" in target
+					? row.items.some((item) => item.number === target.pull && item.pr && item.updated >= cutoff)
+					: row.commits?.rows.some((commit) => commit.sha === target.commit && commit.at >= cutoff) === true,
+			vault,
+			signal,
+			(api, repo, active) => api.diff({ ...target, repo }, active),
+		);
 	}
 
 	async checkPublic(binding: string, name: string, number: number, pr: boolean, signal?: AbortSignal) {

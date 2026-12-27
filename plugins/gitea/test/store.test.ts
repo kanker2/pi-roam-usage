@@ -36,6 +36,10 @@ function fixture() {
 		collect: async (_name: string, at: number) => seen(at),
 		write: async () => "team/demo",
 		publicItem: async () => true,
+		details: async (_name: string, _number: number, _pr: boolean, _signal?: AbortSignal) => ({
+			description: "Fixture",
+		}),
+		diff: async () => "diff --git a/a b/a\n",
 	};
 	const opens: [string, string][] = [];
 	const make = () =>
@@ -295,6 +299,68 @@ it("propagates successful authenticated quota exhaustion to the store", async ()
 		assert.equal(store.state.rateUntil, until);
 		await assert.rejects(store.discover(f.vault, undefined, true), /rate limiting/);
 	} finally {
+		f.clean();
+	}
+});
+
+it("ages scoped source activity without changing issue history or serving a stale item", async () => {
+	const f = fixture();
+	try {
+		const store = f.make();
+		const sha = "1".repeat(40);
+		f.remote.collect = async () => ({
+			...seen(f.now),
+			items: [],
+			commits: { branch: "main", rows: [{ sha, title: "Change", at: f.now - 200 }] },
+			releases: [{ id: 1, tag: "v1", title: "Release", at: f.now - 100 }],
+		});
+		await store.connect(origin, "token", f.vault, "");
+		await store.discover(f.vault);
+		const { binding } = store.state;
+		store.configure(config, binding, store.state.settingsRevision);
+		assert.equal(await store.refresh(true, f.vault, undefined, f.now), true);
+		assert.equal(store.state.rows[0]?.active, f.now - 100);
+		assert.equal(store.state.rows[0]?.days.at(-1)?.issues, 0);
+		assert.equal(await store.diff({ binding, repo: "TEAM/demo", commit: sha }, f.vault), "diff --git a/a b/a\n");
+		await assert.rejects(store.diff({ binding, repo: "team/demo", commit: "2".repeat(40) }, f.vault), /current item/);
+		store.housekeep(f.now + DAY);
+		assert.deepEqual(store.state.rows[0]?.commits?.rows, []);
+		assert.deepEqual(store.state.rows[0]?.releases, []);
+		assert.equal(store.state.rows[0]?.days.length, 30);
+		await assert.rejects(store.diff({ binding, repo: "team/demo", commit: sha }, f.vault), /current item/);
+	} finally {
+		f.clean();
+	}
+});
+
+it("rechecks the tracked selection after late details, including untrack and connection replacement", async () => {
+	const f = fixture();
+	const result = Promise.withResolvers<{ description: string }>();
+	const began = Promise.withResolvers<AbortSignal | undefined>();
+	try {
+		const store = f.make();
+		await store.connect(origin, "token", f.vault, "");
+		await store.discover(f.vault);
+		const { binding } = store.state;
+		store.configure(config, binding, store.state.settingsRevision);
+		await store.refresh(true, f.vault, undefined, f.now);
+		f.remote.details = async (repo, number, pr, signal) => {
+			assert.deepEqual([repo, number, pr], ["team/demo", 7, false]);
+			began.resolve(signal);
+			return result.promise;
+		};
+		const picked = { binding, repo: "team/demo", number: 7, pr: false };
+		await assert.rejects(store.details({ ...picked, pr: true }, f.vault), /current item/);
+		const pending = assert.rejects(store.details(picked, f.vault), /selected Gitea item/);
+		const signal = await began.promise;
+		store.configure({ ...config, repos: [] }, binding, store.state.settingsRevision);
+		await store.connect("https://other.local", "second", f.vault, binding);
+		assert.equal(signal?.aborted, true);
+		result.resolve({ description: "Not returned or cached" });
+		await pending;
+		assert.doesNotMatch(JSON.stringify(store.state) + readFileSync(store.file, "utf8"), /Not returned or cached/);
+	} finally {
+		result.resolve({ description: "Not returned or cached" });
 		f.clean();
 	}
 });

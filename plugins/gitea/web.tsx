@@ -6,7 +6,8 @@ import {
 	ConfirmSheet,
 	command,
 	ErrorLine,
-	type Held,
+	ExpandMoreIcon,
+	Menu,
 	PickRow,
 	RefreshIcon,
 	RowList,
@@ -30,7 +31,7 @@ import {
 	type SideTabNameProps,
 	sidePart,
 } from "@earendil-works/pi-roam/v1/web/transcript";
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { LoadingStatus } from "../../shared/loading-status/loading-status.tsx";
 import { closableSidePaneIds } from "../../shared/pane-close/pane-close.ts";
 import { type SendTarget, usePaneSend } from "../../shared/send-to-agent/send-to-agent.tsx";
@@ -50,6 +51,7 @@ import {
 import { GiteaPane } from "./contract.web.ts";
 import { History } from "./history.tsx";
 import { GiteaIcon } from "./icon.tsx";
+import { type TrackerClient as Client, DiffPreview, ItemInspector } from "./item-details.tsx";
 import { messages } from "./messages.ts";
 import { giteaPlugin } from "./plugin.ts";
 import styles from "./tracker.module.css";
@@ -102,7 +104,6 @@ export default defineFacet((_host, self) => {
 	});
 });
 const read = ["snapshot"] as const;
-type Client = Held<typeof Tracker, typeof read>["plain"];
 type Props = { client: Client; state: Snapshot };
 export function TrackerPane({ preferences = false, target }: { preferences?: boolean; target?: SendTarget }) {
 	const { t } = useMessages(messages);
@@ -117,6 +118,9 @@ const stamp = (time: number) =>
 	new Date(time).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 const PREVIEW = 5;
 const VISIBILITY_MAX_AGE = 3_600_000;
+const rowStates = { open: "stateOpen", closed: "stateClosed", merged: "stateMerged", draft: "stateDraft" } as const;
+const issueKey = (name: string, item: Item) => `${name}:${item.pr}:${item.number}`;
+const commitKey = (name: string, sha: string) => `${name}:commit:${sha}`;
 const visibleItems = (row: Repo, expanded: boolean) => (expanded ? row.items : row.items.slice(0, PREVIEW));
 function httpsOrigin(value: string) {
 	if (!/^https:\/\/[^/?#\\\s]+\/?$/i.test(value)) return null;
@@ -139,6 +143,7 @@ export function Dashboard({ client, state, target }: Props & { target?: SendTarg
 	const { t } = useMessages(messages);
 	const action = useAction();
 	const [now, setNow] = useState(Date.now);
+	const [detail, setDetail] = useState<string>();
 	const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
 	useEffect(() => {
 		const timer = setInterval(() => setNow(Date.now()), 30_000);
@@ -153,6 +158,7 @@ export function Dashboard({ client, state, target }: Props & { target?: SendTarg
 			return next;
 		});
 	}, []);
+	const toggleDetail = useCallback((key: string) => setDetail((current) => (current === key ? undefined : key)), []);
 	const send = usePaneSend(target);
 	useEffect(() => {
 		setExpanded((current) => {
@@ -162,6 +168,20 @@ export function Dashboard({ client, state, target }: Props & { target?: SendTarg
 			return keep.length === current.size ? current : new Set(keep);
 		});
 	}, [state.rows, now]);
+	useEffect(() => {
+		if (
+			detail &&
+			!active.some(
+				(row) =>
+					state.settings.repos.includes(row.name) &&
+					!state.failed.includes(row.name) &&
+					(visibleItems(row, expanded.has(row.name)).some((item) => issueKey(row.name, item) === detail) ||
+						row.commits?.rows.some(({ sha }) => commitKey(row.name, sha) === detail)),
+			)
+		) {
+			setDetail(undefined);
+		}
+	}, [active, detail, expanded, state.settings.repos, state.failed]);
 	const changes = active.flatMap((row) => row.items);
 	const pulls = changes.filter((item) => item.pr).length;
 	const selected = state.settings.repos.length > 0;
@@ -187,6 +207,7 @@ export function Dashboard({ client, state, target }: Props & { target?: SendTarg
 				</output>
 				<IconButton
 					aria-label={t("refresh")}
+					title={t("refresh")}
 					disabled={!origin || !selected || pending || rateLimited}
 					onClick={() =>
 						void action.run(async (ctx) => {
@@ -201,7 +222,11 @@ export function Dashboard({ client, state, target }: Props & { target?: SendTarg
 				>
 					<RefreshIcon />
 				</IconButton>
-				<IconButton aria-label={t("settings")} onClick={() => openModalRoute(MeModalRoute, ["gitea"])}>
+				<IconButton
+					aria-label={t("settings")}
+					title={t("settings")}
+					onClick={() => openModalRoute(MeModalRoute, ["gitea"])}
+				>
 					<SettingsIcon />
 				</IconButton>
 			</div>
@@ -234,6 +259,14 @@ export function Dashboard({ client, state, target }: Props & { target?: SendTarg
 							}
 							expanded={expanded.has(row.name)}
 							onToggle={toggle}
+							canRead={
+								Boolean(state.binding) &&
+								state.settings.repos.includes(row.name) &&
+								!state.failed.includes(row.name)
+							}
+							detail={detail}
+							onDetail={toggleDetail}
+							rateLimited={rateLimited}
 						/>
 					))}
 			</div>
@@ -250,6 +283,10 @@ const Repository = memo(function Repository({
 	send,
 	expanded,
 	onToggle,
+	canRead,
+	detail,
+	onDetail,
+	rateLimited,
 }: {
 	row: Repo;
 	origin: string;
@@ -260,8 +297,13 @@ const Repository = memo(function Repository({
 	send: ReturnType<typeof usePaneSend> | undefined;
 	expanded: boolean;
 	onToggle: (name: string) => void;
+	canRead: boolean;
+	detail: string | undefined;
+	onDetail: (key: string) => void;
+	rateLimited: boolean;
 }) {
 	const { t } = useMessages(messages);
+	const id = useId();
 	const items = visibleItems(row, expanded);
 	const parts = repoParts(row.name);
 	const repoUrl = parts ? `${origin}/${parts.map(encodeURIComponent).join("/")}` : null;
@@ -307,6 +349,16 @@ const Repository = memo(function Repository({
 							const url = repoUrl && itemUrl(repoUrl, item);
 							const expiresAt = expiry(item);
 							const kind = t(item.pr ? "pr" : "issue");
+							const key = issueKey(row.name, item);
+							const open = canRead && detail === key;
+							const inspector = `${id}-${item.number}`;
+							const metadata = [
+								item.state && t(rowStates[item.state]),
+								item.comments !== undefined && t("comments", item.comments),
+								item.created >= now - DAY && t("fresh"),
+							]
+								.filter(Boolean)
+								.join(" · ");
 							const label = (
 								<>
 									<span className={styles.number}>
@@ -316,42 +368,73 @@ const Repository = memo(function Repository({
 								</>
 							);
 							return (
-								<tr key={`${item.pr}:${item.number}`}>
-									<td>
-										{url ? (
-											<a href={url} rel="noreferrer" target="_blank">
-												{label}
-											</a>
-										) : (
-											label
-										)}
-									</td>
-									<td>{item.created >= now - DAY && <small>{t("fresh")}</small>}</td>
-									<td className={styles.age}>
-										<time dateTime={new Date(item.updated).toISOString()}>{age(item.updated)}</time>
-									</td>
-									<td className={styles.shareSlot}>
-										{url &&
-											expiresAt > checkedAt &&
-											send?.({
-												t,
-												source: t("title"),
-												context: url,
-												allowNote: false,
-												guard: {
-													authorize: (ctx) =>
-														client.checkPublic(
-															{ binding, repo: row.name, number: item.number, pr: item.pr },
-															ctx,
-														),
-													denied: t("shareDenied"),
-												},
-												expiresAt,
-												compact: true,
-												triggerLabel: t("sendReference", row.name, kind, item.number),
-											})}
-									</td>
-								</tr>
+								<Fragment key={key}>
+									<tr>
+										<td className={styles.itemCell}>
+											{url ? (
+												<a href={url} rel="noreferrer" target="_blank">
+													{label}
+												</a>
+											) : (
+												label
+											)}
+											{metadata && <small className={styles.itemMeta}>{metadata}</small>}
+										</td>
+										<td className={styles.inspectSlot}>
+											{url && canRead && (
+												<Button
+													density="compact"
+													hierarchy="tertiary"
+													aria-label={t("detailsLabel", row.name, kind, item.number)}
+													aria-expanded={open}
+													aria-controls={open ? inspector : undefined}
+													disabled={!open && rateLimited}
+													onClick={() => onDetail(key)}
+												>
+													{t("details")}
+												</Button>
+											)}
+										</td>
+										<td className={styles.age}>
+											<time dateTime={new Date(item.updated).toISOString()}>{age(item.updated)}</time>
+										</td>
+										<td className={styles.shareSlot}>
+											{url &&
+												expiresAt > checkedAt &&
+												send?.({
+													t,
+													source: t("title"),
+													context: url,
+													allowNote: false,
+													guard: {
+														authorize: (ctx) =>
+															client.checkPublic(
+																{ binding, repo: row.name, number: item.number, pr: item.pr },
+																ctx,
+															),
+														denied: t("shareDenied"),
+													},
+													expiresAt,
+													compact: true,
+													triggerLabel: t("sendReference", row.name, kind, item.number),
+												})}
+										</td>
+									</tr>
+									{open && (
+										<tr>
+											<td colSpan={4}>
+												<ItemInspector
+													id={inspector}
+													client={client}
+													binding={binding}
+													repo={row.name}
+													number={item.number}
+													pr={item.pr}
+												/>
+											</td>
+										</tr>
+									)}
+								</Fragment>
 							);
 						})}
 					</tbody>
@@ -368,6 +451,86 @@ const Repository = memo(function Repository({
 						{expanded ? t("less") : t("more", row.items.length - PREVIEW)}
 					</Button>
 				</div>
+			)}
+			{row.commits && row.commits.rows.length > 0 && (
+				<section className={styles.activityList}>
+					<h3>{t("commitsOn", row.commits.branch)}</h3>
+					<ul>
+						{row.commits.rows.map(({ sha, title, author, at }) => {
+							const short = sha.slice(0, 10);
+							const key = commitKey(row.name, sha);
+							const open = canRead && detail === key;
+							const inspector = `${id}-${sha}`;
+							const link =
+								repoUrl && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha) ? `${repoUrl}/commit/${sha}` : null;
+							return (
+								<li key={sha}>
+									<div className={styles.activityRow}>
+										<div>
+											{link ? (
+												<a href={link} rel="noreferrer" target="_blank">
+													<code>{short}</code> {title || t("unnamedCommit")}
+												</a>
+											) : (
+												<>
+													{short} {title || t("unnamedCommit")}
+												</>
+											)}
+											{author && <small className={styles.itemMeta}>{author}</small>}
+										</div>
+										{link && canRead && (
+											<Button
+												density="compact"
+												hierarchy="tertiary"
+												aria-label={t("commitDiff", short)}
+												aria-expanded={open}
+												aria-controls={open ? inspector : undefined}
+												disabled={!open && rateLimited}
+												onClick={() => onDetail(key)}
+											>
+												{t(open ? "hideDiff" : "viewDiff")}
+											</Button>
+										)}
+										<time dateTime={new Date(at).toISOString()}>{age(at)}</time>
+									</div>
+									{open && (
+										<DiffPreview
+											client={client}
+											binding={binding}
+											repo={row.name}
+											commit={sha}
+											id={inspector}
+										/>
+									)}
+								</li>
+							);
+						})}
+					</ul>
+				</section>
+			)}
+			{row.releases && row.releases.length > 0 && (
+				<section className={styles.activityList}>
+					<h3>
+						{repoUrl ? (
+							<a href={`${repoUrl}/releases`} rel="noreferrer" target="_blank">
+								{t("releases")}
+							</a>
+						) : (
+							t("releases")
+						)}
+					</h3>
+					<ul>
+						{row.releases.map(({ id, tag, title, at }) => (
+							<li className={styles.activityRow} key={id}>
+								<span>
+									<code>{tag}</code>
+									{title && title !== tag && <> · {title}</>}
+								</span>
+								<time dateTime={new Date(at).toISOString()}>{age(at)}</time>
+							</li>
+						))}
+					</ul>
+				</section>
 			)}
 		</section>
 	);
@@ -526,11 +689,14 @@ function RepositoryActions({
 	const edits = state.rows.filter(
 		(row) => state.settings.repos.includes(row.name) && !state.failed.includes(row.name) && repoParts(row.name),
 	);
-	const trigger = useRef<HTMLElement>(undefined);
+	const trigger = useRef<HTMLButtonElement>(null);
+	const chosenAction = useRef<WriteKind>(undefined);
 	const formHeading = useRef<HTMLHeadingElement>(null);
+	const wasEditing = useRef(false);
 	useLayoutEffect(() => {
 		if (kind) formHeading.current?.focus();
-		else trigger.current?.focus();
+		else if (wasEditing.current) trigger.current?.focus();
+		wasEditing.current = Boolean(kind);
 	}, [kind]);
 	const [draftId] = useState(() => Symbol("Gitea write draft"));
 	useLayoutEffect(() => {
@@ -549,8 +715,7 @@ function RepositoryActions({
 		setProposal(undefined);
 		setFormError(undefined);
 	};
-	const start = (next: WriteKind, from: HTMLElement) => {
-		trigger.current = from;
+	const start = (next: WriteKind) => {
 		setOwner(state.account);
 		setName("");
 		setSource("");
@@ -615,17 +780,37 @@ function RepositoryActions({
 	return (
 		<>
 			<div className={styles.actions} hidden={Boolean(kind)}>
-				{(Object.keys(writeLabels) as WriteKind[]).map((next) => (
-					<Button
-						key={next}
-						density="compact"
-						hierarchy="secondary"
-						disabled={(next === "edit" && !edits.length) || (next === "fork" && !tracked.length)}
-						onClick={(e) => start(next, e.currentTarget)}
+				<Menu.Root
+					onOpenChangeComplete={(open) => {
+						if (open || !chosenAction.current) return;
+						const next = chosenAction.current;
+						chosenAction.current = undefined;
+						start(next);
+					}}
+				>
+					<Menu.Trigger
+						render={<Button ref={trigger} density="compact" hierarchy="secondary" iconEnd={<ExpandMoreIcon />} />}
 					>
-						{t(writeLabels[next])}
-					</Button>
-				))}
+						{t("repositoryActions")}
+					</Menu.Trigger>
+					<Menu.Portal>
+						<Menu.Positioner sideOffset={4} align="start">
+							<Menu.Popup>
+								{(Object.keys(writeLabels) as WriteKind[]).map((next) => (
+									<Menu.Item
+										key={next}
+										disabled={(next === "edit" && !edits.length) || (next === "fork" && !tracked.length)}
+										onClick={() => {
+											chosenAction.current = next;
+										}}
+									>
+										{t(writeLabels[next])}
+									</Menu.Item>
+								))}
+							</Menu.Popup>
+						</Menu.Positioner>
+					</Menu.Portal>
+				</Menu.Root>
 			</div>
 			{notice && (notice.failed ? <ErrorLine text={notice.text} /> : <output>{notice.text}</output>)}
 			{kind && (

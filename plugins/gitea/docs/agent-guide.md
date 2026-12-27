@@ -10,6 +10,6 @@ Use `rcarmo__gitea__pane__close({})` when asked to close the pane. `{ requested:
 
 ## Ask an owner to act in the UI
 
-Only a Pi owner can configure the HTTPS instance and access token, select repositories, read tracker data, run a refresh or review and confirm a repository write. Direct them to **Your preferences → Gitea Tracker** for connection and tracking settings. Never ask for a token in the conversation.
+Only a Pi owner can configure the HTTPS instance and access token, select repositories, read tracker data, run a refresh or review and confirm a repository write. Direct them to **Your preferences → Gitea Tracker** for connection and tracking settings, **Details** for an issue or pull request, and **View diff** for a pull request or commit. The user can also open **Repository actions** to draft a create, fork or metadata edit. Never ask for a token or private repository contents in the conversation. The pane does not expose a private read tool, a comment tool or a Git push tool.
 
 To discuss a particular item, ask an owner with Send permission to choose **Send to Agent** on a visible issue or pull request and review its URL. The tracker allows sharing only after a recent public observation and a fresh anonymous check of the repository and item. Respect a missing action or a rejected send. A shared URL grants no additional access or authority to write to Gitea.

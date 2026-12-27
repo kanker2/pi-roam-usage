@@ -1,8 +1,8 @@
 # Gitea Tracker
 
-Choose **+ → Gitea Tracker** in a session to see recent issues, pull requests and daily activity on a self-hosted Gitea instance. Pi owners can track repositories and review repository changes before sending them to Gitea.
+Choose **+ → Gitea Tracker** in a session to see recent issues, pull requests, commits and releases from tracked repositories on a self-hosted Gitea instance. Pi owners can inspect changes, track repositories and review repository writes.
 
-[![Recent issues and pull requests grouped by repository alongside daily star samples.](https://rcarmo.github.io/pi-roam-plugins/assets/screenshots/gitea-pane.png)](https://rcarmo.github.io/pi-roam-plugins/assets/screenshots/gitea-pane.png)
+[![Tracked repositories with issue and pull request status, daily charts, commits, releases and repository actions.](https://rcarmo.github.io/pi-roam-plugins/assets/screenshots/gitea-pane.png)](https://rcarmo.github.io/pi-roam-plugins/assets/screenshots/gitea-pane.png)
 
 ## Connect and choose repositories
 
@@ -15,13 +15,25 @@ Pi owners share the connection, selection and refresh schedule. Confirming a rec
 
 ## Read recent activity
 
-The pane groups issues and pull requests updated in the past 24 hours by repository, including closed items. Follow a repository name or item title to open it on Gitea. The 30-day charts show daily star samples and counts of issues and pull requests created on each UTC day when collection is complete. Missing samples and incomplete days appear as gaps.
+The pane groups issues and pull requests updated in the past 24 hours by repository. Rows show state and comment count where Gitea supplies them. The 30-day charts show daily star samples and counts of issues and pull requests created on each UTC day when collection is complete. Missing samples and incomplete days appear as gaps.
+
+Where supported, the pane shows up to five commits from the default branch by commit time and up to five published releases by publication time. It checks the first page of each feed and shows entries from the past 24 hours. Commit timestamps describe commits, not pushes. Unavailable feeds have no section.
 
 Use **Refresh now** to check tracked repositories immediately or set **Refresh hourly**, **From** and **Until** in preferences. The schedule uses the Pi server’s time zone. The end hour is excluded; equal hours run all day. When a refresh fails, the pane marks any retained results as stale. If the server rate-limits the tracker, wait until the indicated time before refreshing again.
 
 A refresh reads at most 20 pages of issues and pull requests per repository for the previous 30 days. The recent list keeps up to 300 items per repository; a notice identifies a clipped list.
 
+## Inspect an issue or change
+
+Choose **Details** on an issue or pull request. The pane reads its description and up to 12 conversation comments. For a pull request it also shows base, head and merge base when available, total changes reported by Gitea, and the first page of reviews and changed filenames, with up to 12 entries each. File rows show status and line counts where available. Descriptions and comments appear as plain text with long entries shortened.
+
+Choose **View diff** on a commit or in pull request details to read the current unified diff. The pane requests text only, up to 128 KiB and 2,000 lines. Follow the item title or commit link for the full view on Gitea. Details and diffs load on demand and are not written to the tracker cache. Only Pi owners can read them.
+
+[![Pull request details with base and head, changed file totals, a unified diff, comments and reviews.](https://rcarmo.github.io/pi-roam-plugins/assets/screenshots/gitea-details.png)](https://rcarmo.github.io/pi-roam-plugins/assets/screenshots/gitea-details.png)
+
 ## Create, fork or edit a repository
+
+Choose **Repository actions** in the pane:
 
 - **Create repository** creates a private repository with an optional description.
 - **Fork repository** requests a fork of a tracked repository under the chosen owner and name.
@@ -37,9 +49,13 @@ Agents can request that the pane open or close in their session. The tools do no
 
 ## API compatibility
 
-The tracker calls the Gitea REST API v1 to verify the account, list repositories, read repository metadata and issues (including pull requests), create private repositories, fork to a named destination and edit repository metadata. The routes and schemas were checked against the tagged OpenAPI specs for [Gitea 1.22.0](https://raw.githubusercontent.com/go-gitea/gitea/v1.22.0/templates/swagger/v1_json.tmpl) and [1.25.0](https://raw.githubusercontent.com/go-gitea/gitea/v1.25.0/templates/swagger/v1_json.tmpl). An unauthenticated version request verified HTTPS against Gitea 1.26.1 on a LAN instance. Authenticated reads and writes are covered by fixtures; no minimum server release has been verified end to end.
+The tracker uses Gitea REST API v1 for account and repository reads, issue and pull request activity, commits, releases, selected item details and text diffs. The same API handles repository creation, forking and metadata edits. The routes and schemas were checked against the tagged OpenAPI specs for [Gitea 1.22.0](https://raw.githubusercontent.com/go-gitea/gitea/v1.22.0/templates/swagger/v1_json.tmpl) and [1.25.0](https://raw.githubusercontent.com/go-gitea/gitea/v1.25.0/templates/swagger/v1_json.tmpl). An unauthenticated version request verified HTTPS against Gitea 1.26.1 on a LAN instance. Authenticated reads and writes are covered by fixtures; no minimum server release has been verified end to end.
 
 Neither `tea` nor `gh` is required. [`tea` v0.16.0](https://gitea.com/gitea/tea/releases/tag/v0.16.0) can [list repositories](https://gitea.com/gitea/tea/raw/tag/v0.16.0/cmd/repos/list.go) in machine-readable form, but its [fork command](https://gitea.com/gitea/tea/raw/tag/v0.16.0/cmd/repos/fork.go) does not take a destination name. Its create, fork and edit commands fetch topics after the write and print human-readable repository details. REST lets the tracker validate the write response directly and use the credential from Pi Secrets without a second login store.
+
+## Connector parity
+
+The owner pane is the first step of the [connector parity plan](https://github.com/rcarmo/pi-roam-plugins/blob/main/plugins/gitea/docs/connector-parity.md). Private agent reads, reviewed comment posting and reviewed Git pushes are not available in this release.
 
 ## Credits
 
