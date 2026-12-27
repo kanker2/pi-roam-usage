@@ -22,6 +22,7 @@ export const GiteaStarsPreference = displayPreference("stars");
 export const GiteaIssuesPreference = displayPreference("issues");
 export const GiteaPullsPreference = displayPreference("pull-requests");
 export const GiteaCommitsPreference = displayPreference("commits");
+export const GiteaCommitChartPreference = displayPreference("commit-chart");
 
 export const DAY = 86_400_000;
 export const LIMIT = 30;
@@ -133,7 +134,8 @@ const details = obj({
 });
 export type ItemDetails = Static<typeof details>;
 const sample = union([int(), nul()]);
-const daily = obj({ day: int(), stars: sample, observed: bool(), issues: sample, pulls: sample });
+// Older caches have no commit samples; the chart shows them as gaps until the next refresh.
+const daily = obj({ day: int(), stars: sample, observed: bool(), issues: sample, pulls: sample, commits: opt(sample) });
 export type Daily = Static<typeof daily>;
 const repo = obj({
 	name: str(),

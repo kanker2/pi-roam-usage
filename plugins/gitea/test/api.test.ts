@@ -561,6 +561,15 @@ test("projects issue and PR row state plus bounded default-branch commits and pu
 				{ id: 3, tag_name: "v0.9", published_at: "2026-12-24T11:00:00Z", draft: false },
 			]),
 		() => result([], 200, 0),
+		() =>
+			result(
+				[
+					{ sha, commit: { committer: { date: recentStamp }, message: "Keep refresh stable" } },
+					{ sha: otherSha, commit: { committer: { date: "2026-12-24T11:00:00Z" }, message: "Old" } },
+				],
+				200,
+				2,
+			),
 	);
 	const found = await api.collect("Team/Project", now);
 	assert.deepEqual(
@@ -586,6 +595,16 @@ test("projects issue and PR row state plus bounded default-branch commits and pu
 		stat: "false",
 		files: "false",
 		verification: "false",
+	});
+	assert.deepEqual(found.commitTimes, [Date.parse(recentStamp), Date.parse("2026-12-24T11:00:00Z")]);
+	assert.deepEqual(Object.fromEntries(requests[5].url.searchParams), {
+		sha,
+		since: "2026-11-27T23:59:59.000Z",
+		stat: "false",
+		verification: "false",
+		files: "false",
+		limit: "50",
+		page: "1",
 	});
 	assert.deepEqual(Object.fromEntries(requests[3].url.searchParams), { draft: "false", page: "1", limit: "5" });
 	assert.ok(requests.every(({ init }) => init.method === "GET"));
@@ -759,6 +778,7 @@ test("pages actual branch pushes by activity time without counting tags, mirrors
 				9,
 			),
 		() => result([event(3, 10), event(2, 1_441)], 200, 9),
+		() => result([], 200, 0),
 	);
 	const found = await api.collect("Team/Project", now);
 	assert.deepEqual(found.code, { commits: { status: "ready", at: now }, pushes: { status: "ready", at: now } });
@@ -772,7 +792,7 @@ test("pages actual branch pushes by activity time without counting tags, mirrors
 	});
 	assert.doesNotMatch(JSON.stringify(found), /AuthorEmail|@example|outside|Old commit|not a push title/);
 	assert.deepEqual(
-		requests.slice(2).map(({ url }) => url.pathname + url.search),
+		requests.slice(2, 5).map(({ url }) => url.pathname + url.search),
 		[1, 2, 3].map((page) => `/api/v1/repos/Team/Project/activities/feeds?page=${page}&limit=20`),
 	);
 	for (const { init } of requests) checkTransport(init, true);
@@ -833,4 +853,65 @@ test("separates incomplete sampling from empty activity and refuses cross-reposi
 	const found = await denied.api.collect("Team/Project", now);
 	assert.deepEqual(found.code, { commits: { status: "unavailable" }, pushes: { status: "unavailable" } });
 	assert.doesNotMatch(JSON.stringify(found), /fixture_secret_token/);
+});
+
+test("reads at most ten pages of default-branch commit times for the chart and drops a clipped read", async () => {
+	const page = (start: number) =>
+		Array.from({ length: 50 }, (_, n) => ({
+			sha: (start + n).toString(16).padStart(40, "0"),
+			commit: { committer: { date: recentStamp }, message: "Private commit message" },
+			author: { login: "alex", email: "hidden@example.test" },
+		}));
+	const prefix = [
+		() => codeRepo({ default_branch: "main" }),
+		() => result([{ sha, commit: { committer: { date: recentStamp }, message: "Recent commit" } }]),
+		() => result([], 200, 0),
+	];
+	const clipped = fixture(...prefix, ...Array.from({ length: 10 }, (_, n) => () => result(page(n * 50), 200, 600)));
+	const found = await clipped.api.collect("Team/Project", now);
+	assert.equal(found.commitTimes, undefined);
+	assert.equal(found.commits?.rows.length, 1);
+	const chartRequests = clipped.requests.slice(3);
+	assert.deepEqual(
+		chartRequests.map(({ url }) => url.searchParams.get("page")),
+		["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"],
+	);
+	for (const { url, init } of chartRequests) {
+		assert.ok(url.pathname.endsWith("/commits"));
+		assert.equal(url.searchParams.get("sha"), sha);
+		checkTransport(init, true);
+	}
+	const repeated = fixture(
+		...prefix,
+		() => result(page(0).slice(0, 2)),
+		() => result(page(0).slice(1, 3)),
+		() => result([]),
+	);
+	assert.equal((await repeated.api.collect("Team/Project", now)).commitTimes, undefined);
+	const boundary = "2026-11-28T00:00:00Z";
+	const complete = fixture(
+		...prefix,
+		() => result(page(0).slice(0, 2)),
+		() =>
+			result(
+				[boundary, "2026-11-27T23:59:59Z", "2026-12-27T00:00:01Z"].map((date, index) => ({
+					...page(2)[index],
+					commit: { committer: { date } },
+				})),
+			),
+		() => result([]),
+	);
+	const times = await complete.api.collect("Team/Project", now);
+	assert.deepEqual(times.commitTimes, [Date.parse(recentStamp), Date.parse(recentStamp), Date.parse(boundary)]);
+	assert.doesNotMatch(JSON.stringify(times), /Private commit message|hidden@example/);
+
+	const refused = fixture(
+		...prefix,
+		() => result(page(0)),
+		() => result({ message: token }, 403),
+	);
+	const unread = await refused.api.collect("Team/Project", now);
+	assert.equal(unread.commitTimes, undefined);
+	assert.equal(unread.commits?.rows.length, 1);
+	assert.doesNotMatch(JSON.stringify(unread), /fixture_secret_token/);
 });

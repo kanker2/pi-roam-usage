@@ -88,6 +88,7 @@ export const messages = giteaPlugin.messages({
 			"These preferences change what you see. Pushes and releases stay visible, and shared tracking stays the same.",
 		showIssues: "Issues",
 		showPulls: "Pull requests",
+		commitChart: "Commit chart",
 		showCommits: "Commits",
 		allHidden:
 			"Stars, issues, pull requests and commits are hidden in your preferences. Pushes and releases are still shown when available.",
@@ -170,6 +171,7 @@ export const messages = giteaPlugin.messages({
 		clipped: "More recent items not shown",
 		openedIssues: "Issues opened",
 		openedPulls: "PRs opened",
+		dailyCommits: "Commits",
 		today: "Today so far",
 		scale: (min: number, max: number) => `Daily scale ${min}–${max}`,
 		schedule: "Refresh hourly",

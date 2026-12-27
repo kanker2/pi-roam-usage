@@ -13,6 +13,7 @@ import { fixturePage } from "../../../shared/test/component.ts";
 import {
 	DAY,
 	type DiffTarget,
+	GiteaCommitChartPreference,
 	GiteaCommitsPreference,
 	GiteaIssuesPreference,
 	GiteaPaneClose,
@@ -120,6 +121,7 @@ async function mount(
 						observed: true,
 						issues: i % 4,
 						pulls: i % 3,
+						commits: (i * 7) % 11,
 					}))
 				: [],
 		items: [
@@ -852,7 +854,7 @@ it("aligns activity at 720px and on a phone in both schemes", async (test) => {
 			}
 			// GitHub Tracker's chart layout: the daily metrics sit side by side in one row.
 			const charts = row.getAllByRole("slider").map((chart) => chart.getBoundingClientRect().top);
-			assert.equal(charts.length, 3);
+			assert.equal(charts.length, 4);
 			assert.ok(charts.every((top) => Math.abs(top - charts[0]!) <= 1));
 			noOverflow(repository);
 			noOverflow(privateRepo);
@@ -957,6 +959,34 @@ it("shows branch push time separately from commit time and keeps quiet tracked r
 	await quiet.findByText(/Activity scan limit reached/);
 });
 
+it("inspects UTC commit counts, zeroes and gaps and keeps the selected day on a live theme change", async (test) => {
+	const { screen, snapshot, replace, behavior, user } = await mount(test, { shot: true });
+	const repo = within(await screen.findByRole("region", { name: "team/public" }));
+	const chart = repo.getByRole("slider", { name: /Commits, last 30 days/ });
+	assert.equal(chart.getAttribute("aria-description"), "Commits: 152 · Daily scale 0–10");
+	chart.focus();
+	await user.keyboard("{Home}");
+	assert.match(chart.getAttribute("aria-valuetext") ?? "", / UTC · Commits · 0$/);
+	await user.keyboard("{ArrowRight}");
+	const reading = chart.getAttribute("aria-valuetext");
+	assert.match(reading ?? "", / UTC · Commits · 7$/);
+	for (const viewport of [DESKTOP, PHONE]) {
+		for (const scheme of ["light", "dark"] as const) {
+			await behavior.setViewport(viewport, scheme);
+			assert.ok(document.activeElement === chart);
+			assert.equal(chart.getAttribute("aria-valuetext"), reading);
+		}
+	}
+	const row = snapshot.rows[0]!;
+	replace({
+		...snapshot,
+		rows: [{ ...row, days: row.days.map((day) => ({ ...day, commits: null })) }, ...snapshot.rows.slice(1)],
+	});
+	await waitFor(() => assert.match(chart.getAttribute("aria-valuetext") ?? "", /Commits · — · No sample$/));
+	assert.match(chart.getAttribute("aria-description") ?? "", /^Commits: —/);
+	assert.ok(!chart.parentElement?.querySelector("svg path"));
+});
+
 for (const viewport of [DESKTOP, PHONE]) {
 	it(`applies and saves each personal activity filter without changing shared tracking at ${viewport.width}px`, async (test) => {
 		const { screen, user, readPreference, log, behavior, loaded } = await mount(test, { withDisplay: true });
@@ -972,6 +1002,11 @@ for (const viewport of [DESKTOP, PHONE]) {
 				"Pull requests",
 				GiteaPullsPreference,
 				() => repo.queryByRole("slider", { name: /PRs opened, last 30 days/ }),
+			],
+			[
+				"Commit chart",
+				GiteaCommitChartPreference,
+				() => repo.queryByRole("slider", { name: /Commits, last 30 days/ }),
 			],
 			["Commits", GiteaCommitsPreference, () => privateRepo.queryByRole("region", { name: "Commits on main" })],
 		] as const;
@@ -1000,6 +1035,11 @@ for (const viewport of [DESKTOP, PHONE]) {
 			const [label, , visible] = check;
 			await waitFor(() => assert.equal(Boolean(visible()), true));
 			await setDisplay(check, false);
+			if (label === "Commit chart") {
+				assert.equal(Boolean(checks[4][2]()), true);
+			} else if (label === "Commits") {
+				assert.equal(Boolean(checks[3][2]()), true);
+			}
 			if (label === "Issues") {
 				assert.equal(Boolean(changedIssue()), false);
 				assert.equal(Boolean(screen.queryByText(/1 issue/)), false);

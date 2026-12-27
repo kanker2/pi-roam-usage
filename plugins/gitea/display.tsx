@@ -3,6 +3,7 @@ import { CheckRow, ErrorLine, RowList, RowNote, useAction, useMessages } from "@
 import { usePreference } from "@earendil-works/pi-roam/v1/web/preferences";
 import { useMemo } from "react";
 import {
+	GiteaCommitChartPreference,
 	GiteaCommitsPreference,
 	GiteaIssuesPreference,
 	GiteaPullsPreference,
@@ -11,14 +12,21 @@ import {
 import { messages } from "./messages.ts";
 import styles from "./tracker.module.css";
 
-export type ActivityDisplay = { stars: boolean; issues: boolean; pulls: boolean; commits: boolean };
+export type ActivityDisplay = {
+	stars: boolean;
+	issues: boolean;
+	pulls: boolean;
+	commitChart: boolean;
+	commits: boolean;
+};
 
 export function useActivityDisplay(): ActivityDisplay {
 	const [stars] = usePreference(GiteaStarsPreference);
 	const [issues] = usePreference(GiteaIssuesPreference);
 	const [pulls] = usePreference(GiteaPullsPreference);
+	const [commitChart] = usePreference(GiteaCommitChartPreference);
 	const [commits] = usePreference(GiteaCommitsPreference);
-	return useMemo(() => ({ stars, issues, pulls, commits }), [stars, issues, pulls, commits]);
+	return useMemo(() => ({ stars, issues, pulls, commitChart, commits }), [stars, issues, pulls, commitChart, commits]);
 }
 
 function DisplayCheck({ preference, label }: { preference: Preference<boolean>; label: string }) {
@@ -47,6 +55,7 @@ export function DisplayPreferences() {
 				<DisplayCheck preference={GiteaStarsPreference} label={t("stars")} />
 				<DisplayCheck preference={GiteaIssuesPreference} label={t("showIssues")} />
 				<DisplayCheck preference={GiteaPullsPreference} label={t("showPulls")} />
+				<DisplayCheck preference={GiteaCommitChartPreference} label={t("commitChart")} />
 				<DisplayCheck preference={GiteaCommitsPreference} label={t("showCommits")} />
 			</RowList>
 		</section>
