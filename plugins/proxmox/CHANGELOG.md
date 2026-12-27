@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.2.14] - 2026-12-27
+
+- In a guest’s Details, review and associate an existing Pi SSH Machine in the current workspace. Open its native settings after Pi rechecks the guest registration and access.
+
 ## [0.2.13] - 2026-12-27
 
 - Show Send to Agent on standalone resource dashboards. Choose a session and conversation before reviewing the snapshot. Session panes continue to use their own conversation.

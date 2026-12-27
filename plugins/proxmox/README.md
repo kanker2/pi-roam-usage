@@ -1,6 +1,6 @@
 # Proxmox
 
-Compare resource use across Proxmox VE nodes, guests and storage pools in the **Proxmox** session pane. The dashboard is read-only. Agents need permission to change the cluster through Code Mode.
+Compare resource use across Proxmox VE nodes, guests and storage pools in the **Proxmox** session pane. The dashboard reads Proxmox without changing it. Agents need permission to change the cluster through Code Mode.
 
 [![Proxmox pane comparing one hour of resource usage on two nodes, with a running VM, an LXC container and storage usage for ZFS and NFS.](https://rcarmo.github.io/pi-roam-plugins/assets/screenshots/proxmox-pane.png)](https://rcarmo.github.io/pi-roam-plugins/assets/screenshots/proxmox-pane.png)
 
@@ -20,6 +20,14 @@ Choose **+ → Proxmox** in a session and select a cluster. Each section has its
 - Under **Nodes**, compare CPU, RAM and root filesystem usage for up to six nodes per page. Expand **I/O and network** for I/O wait and network rates.
 - Under **Guests**, select **VMs** for QEMU virtual machines or **LXC** for containers. Open **Details** to see CPU, RAM, disk activity and network traffic. Opening another guest closes the first.
 - Under **Storage**, check each pool’s node, content types, used space and total capacity.
+
+## Associate an existing SSH Machine
+
+In a guest’s **Details**, open **SSH Machine association**. Choose an existing Pi SSH Machine, select **Review association**, then select **Save association** to save. Check the guest’s registration and confirm that the native Machine points to the intended guest and uses the approved account. Prefer a non-root account. Proxmox does not check the Machine’s SSH address, account or credentials.
+
+You need **Edit** on the cluster and native **Use** on the Machine in the workspace showing the dashboard. The association applies only there. **Open associated Machine** verifies the guest registration and your access again before opening Pi’s native Machine settings. It does not change sharing, start SSH, run a command or change where a conversation works. Pi owns the Machine’s settings and access, including edits made under the same Machine ID.
+
+This works for QEMU and LXC guests when Proxmox reports a unique registration UID and registration time in its inventory. Missing fields, templates, config locks and conflicting identities prevent linking. A changed registration, moved native Thing or changed cluster connection invalidates the association. **Forget association** removes only Pi’s saved reference, including when you no longer have access to the Machine. A source editor must explicitly review and save a replacement. Some in-place restores and rollbacks preserve the registration; forget and review the association again after such an operation.
 
 ## Read and refresh the charts
 

@@ -290,12 +290,14 @@ export function Resources({
 	access,
 	refresh,
 	busy,
+	machineLink,
 }: {
 	reference: ResourceReference;
 	overview: ProxmoxClusterOverview | null;
 	access: ClusterUse;
 	refresh: number;
 	busy: boolean;
+	machineLink?: ((guest: ProxmoxGuestSummary) => ReactNode) | undefined;
 }) {
 	const { t } = useMessages(messages);
 	const [prefTimeframe, setPrefTimeframe] = usePreference(ProxmoxDefaultTimeframePreference);
@@ -323,7 +325,7 @@ export function Resources({
 		</SegmentedControl.Root>
 	);
 	const [guestType, setGuestType] = useState<"all" | "qemu" | "lxc">("all");
-	const [expanded, setExpanded] = useState<number>();
+	const [expanded, setExpanded] = useState<string>();
 	const nodes = overview?.nodes ?? [],
 		guests = overview?.guests ?? [],
 		storages = overview?.storages ?? [];
@@ -420,9 +422,10 @@ export function Resources({
 					</SegmentedControl.Root>
 				)}
 				render={(g) => {
-					const open = expanded === g.vmid;
+					const key = `${g.type}-${g.vmid}`;
+					const open = expanded === key;
 					return (
-						<ResourceCard key={`${g.type}-${g.vmid}`} data-proxmox-guest={g.vmid}>
+						<ResourceCard key={key} data-proxmox-guest={g.vmid}>
 							<ResourceName
 								action={reference(t("sendGuest", g.type === "qemu" ? "QEMU" : "LXC", g.vmid, g.name, g.node))}
 								name={g.name}
@@ -450,7 +453,7 @@ export function Resources({
 									hierarchy="tertiary"
 									aria-expanded={open}
 									aria-label={t(open ? "hideGuest" : "showGuest", `${g.name} #${g.vmid}`)}
-									onClick={() => setExpanded(open ? undefined : g.vmid)}
+									onClick={() => setExpanded(open ? undefined : key)}
 								>
 									{t(open ? "hideDetails" : "guestDetails")}
 								</Button>
@@ -464,6 +467,7 @@ export function Resources({
 										</span>
 										{windowPicker}
 									</div>
+									{!g.template ? machineLink?.(g) : null}
 									{history(g.node, g)}
 								</>
 							) : null}

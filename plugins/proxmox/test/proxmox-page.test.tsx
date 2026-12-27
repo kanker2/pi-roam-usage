@@ -6,7 +6,8 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { allow, constant, BACKGROUND_CONTEXT as context, deny, invalid, QUERY_MAX } from "@earendil-works/pi-roam/v1";
 import { PiKeys } from "@earendil-works/pi-roam/v1/commands";
-import { ids, ROOT_CONVERSATION } from "@earendil-works/pi-roam/v1/testing";
+import { SshHost } from "@earendil-works/pi-roam/v1/ssh";
+import { DESKTOP, ids, PHONE, ROOT_CONVERSATION } from "@earendil-works/pi-roam/v1/testing";
 import {
 	type MakeState,
 	PageView,
@@ -14,6 +15,7 @@ import {
 	useHostedRoute,
 	usePageView,
 	useRegistry,
+	ViewHostProvider,
 } from "@earendil-works/pi-roam/v1/web";
 import { PageRoot } from "@earendil-works/pi-roam/v1/web/kit";
 import { SessionParts } from "@earendil-works/pi-roam/v1/web/transcript";
@@ -58,6 +60,20 @@ const BUILT_INS = [
 	"layout",
 	"coding",
 ] as const;
+
+const NO_MACHINE_LINK = {
+	machineLinkRevision: async () => null,
+	reviewMachineLink: async () => {
+		throw invalid("args", "No association fixture");
+	},
+	saveMachineLink: async () => {
+		throw invalid("args", "No association fixture");
+	},
+	openMachineLink: async () => {
+		throw invalid("args", "No association fixture");
+	},
+	forgetMachineLink: async () => null,
+};
 
 const SAMPLE_SUMMARY: ProxmoxClusterSummary = {
 	baseUrlHost: "pve.lan:8006",
@@ -275,6 +291,7 @@ it("filters resource cards independently, charts nodes and one guest, and switch
 					},
 				},
 				standIn(ClusterKind, ({ self, thing }) => ({
+					...NO_MACHINE_LINK,
 					summary: () => (thing === cluster ? summaryCell : secondSummaryCell).watch(self),
 					config: () => configCell.watch(self),
 					overview: async () => {
@@ -750,6 +767,7 @@ it("renders editable ClusterSettings with Edit tick, surfaces refusals, and fall
 					},
 				},
 				standIn(ClusterKind, ({ self }) => ({
+					...NO_MACHINE_LINK,
 					summary: () => summaryCell.watch(self),
 					config: () => configCell.watch(self),
 					overview: async () => SAMPLE_OVERVIEW,
@@ -1093,4 +1111,158 @@ it("validates Cluster Make fields, tests the staged token, and wires Your prefer
 		assert.equal(document.querySelector("[data-proxmox-opens]")?.getAttribute("data-proxmox-opens"), "open");
 	});
 	assert.deepEqual(page.errors, []);
+});
+
+it("uses the native SSH Thing picker, discards late or revoked reviews and opens only the native route", async (t) => {
+	const ssh = ids.thing("approved-ssh", SshHost);
+	const readOnlySsh = ids.thing("readable-ssh", SshHost);
+	const revision = "70b3c998-3a4b-4228-9bf0-dfe18476d301";
+	const review = "70b3c998-3a4b-4228-9bf0-dfe18476d302";
+	const summary = standInValue(SAMPLE_SUMMARY);
+	const config = standInValue(SAMPLE_CONFIG);
+	let delayed: Promise<void> | undefined;
+	let openDelayed: Promise<void> | undefined;
+	let saved: string | null = null;
+	const opens: unknown[] = [];
+	const page = await fixturePage(
+		{
+			tree: {
+				workspace: pi,
+				kind: ids.kind("pi.things.pi"),
+				name: "Fixture",
+				things: [
+					{ thing: cluster, kind: ClusterKind.name, name: "Lab", ticks: ["use", "edit"] },
+					{ thing: ssh, kind: SshHost.name, name: "Approved SSH", ticks: ["read", "use"] },
+					{ thing: readOnlySsh, kind: SshHost.name, name: "Read-only machine", ticks: ["read", "edit"] },
+				],
+			},
+			serve: [
+				standIn(ClusterKind, ({ self }) => ({
+					summary: () => summary.watch(self),
+					config: () => config.watch(self),
+					overview: async () => SAMPLE_OVERVIEW,
+					workflow: async () => ({ workflow: "metrics.vm", summary: "", result: [] }),
+					request: async () => ({
+						mode: "single",
+						ok: true,
+						response: { status: 200, method: "GET", path: "/version", body: {} },
+					}),
+					setConnection: async () => config.value,
+					setToken: async () => config.value,
+					clearToken: async () => config.value,
+					setSafety: async () => config.value,
+					testConnection: NO_MACHINE_LINK.openMachineLink,
+					machineLinkRevision: async () => saved,
+					reviewMachineLink: async (args) => {
+						assert.deepEqual(args, {
+							guest: { type: "qemu", vmid: 117, name: "k3s-worker", node: "pve1" },
+							machine: ssh,
+							revision: saved,
+						});
+						await delayed;
+						return { review, registration: 1_800_000_000_123, uidSuffix: "opqrst", name: "Approved SSH" };
+					},
+					saveMachineLink: async (args) => {
+						assert.deepEqual(args, { review });
+						saved = revision;
+						return revision;
+					},
+					openMachineLink: async () => {
+						await openDelayed;
+						return ssh;
+					},
+					forgetMachineLink: async (args) => {
+						assert.equal(args.revision, saved);
+						saved = null;
+						return null;
+					},
+				})),
+			],
+			builtIns: [...BUILT_INS],
+			facets: [{ name: "rcarmo.proxmox", facet: proxmoxWeb }],
+			address: `/w/${pi}/t/${cluster}?view=${ClusterView}`,
+		},
+		context,
+	);
+	t.after(() => page.close(context));
+	page.render(
+		<ViewHostProvider value={{ open: (target, to) => opens.push({ target, to }) }}>
+			<Page />
+		</ViewHostProvider>,
+	);
+	const { screen, user } = page;
+	const runCount = (method: string) => page.log.calls.filter((call) => call.method === method).length;
+	const panel = () => within(document.querySelector<HTMLElement>("[data-proxmox-machine-link]")!);
+	await user.click(await screen.findByRole("button", { name: "Show details for k3s-worker #117" }));
+	const disclosure = await screen.findByRole("button", { name: "SSH Machine association" });
+	assert.equal(runCount("machineLinkRevision"), 0);
+	await user.click(disclosure);
+	const pick = await screen.findByRole("combobox", { name: "Choose an SSH Machine" });
+	await user.click(pick);
+	await screen.findByRole("option", { name: "Approved SSH" });
+	assert.equal(screen.queryByRole("option", { name: "Read-only machine" }), null);
+	await user.keyboard("{Escape}");
+	await waitFor(() => assert.equal(document.activeElement === pick, true));
+	await user.click(pick);
+	await user.click(await screen.findByRole("option", { name: "Approved SSH" }));
+	assert.equal(runCount("reviewMachineLink"), 0);
+	assert.equal(runCount("saveMachineLink"), 0);
+
+	const held = Promise.withResolvers<void>();
+	delayed = held.promise;
+	try {
+		fireEvent.click(panel().getByRole("button", { name: "Review association" }));
+		await waitFor(() => assert.equal(runCount("reviewMachineLink"), 1));
+		page.behavior.setTicks(ssh, ["read", "edit"]);
+		await screen.findByText(/No SSH Machines with Use/);
+		page.behavior.setTicks(ssh, ["read", "use"]);
+		await screen.findByRole("combobox", { name: "Choose an SSH Machine" });
+	} finally {
+		held.resolve();
+	}
+	await page.loaded();
+	assert.equal(screen.queryByRole("button", { name: "Save association" }), null);
+	assert.equal(screen.queryByText(/UID ends in/), null);
+
+	await user.click(panel().getByRole("button", { name: "Review association" }));
+	await screen.findByText(/UID ends in opqrst/);
+	page.behavior.setTicks(ssh, ["read"]);
+	await screen.findByText(/No SSH Machines with Use/);
+	assert.equal(screen.queryByText(/UID ends in/), null);
+	page.behavior.setTicks(ssh, ["read", "use"]);
+	await screen.findByRole("combobox", { name: "Choose an SSH Machine" });
+	assert.equal(screen.queryByRole("button", { name: "Save association" }), null);
+	await user.click(panel().getByRole("button", { name: "Review association" }));
+	const use = await screen.findByRole("button", { name: "Save association" });
+	use.focus();
+	for (const viewport of [PHONE, DESKTOP]) {
+		for (const scheme of ["dark", "light"] as const) {
+			await page.behavior.setViewport(viewport, scheme);
+			assert.equal(document.activeElement === use, true);
+			assert.match(panel().getByRole("status").textContent ?? "", /k3s-worker.*Approved SSH/);
+		}
+	}
+	await user.keyboard("{Enter}");
+	const open = await screen.findByRole("button", { name: "Open associated Machine" });
+	assert.equal(runCount("saveMachineLink"), 1);
+	assert.deepEqual(opens, []);
+	await user.click(open);
+	await waitFor(() => assert.equal(opens.length, 1));
+	assert.deepEqual(opens, [{ target: { kind: "thing", thing: ssh, workspace: pi }, to: { kind: "settings" } }]);
+
+	const late = Promise.withResolvers<void>();
+	openDelayed = late.promise;
+	try {
+		fireEvent.click(open);
+		await waitFor(() => assert.equal(runCount("openMachineLink"), 2));
+		await user.click(disclosure);
+		await waitFor(() => assert.equal(document.querySelector("[data-proxmox-machine-link]") === null, true));
+	} finally {
+		late.resolve();
+	}
+	await page.loaded();
+	assert.equal(opens.length, 1, "a late reply cannot open a route after closing the association");
+	page.behavior.setTicks(cluster, ["use"]);
+	await waitFor(() => assert.equal(screen.queryByRole("button", { name: "SSH Machine association" }) !== null, false));
+	assert.equal(screen.queryByText("Approved SSH"), null);
 });

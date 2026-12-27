@@ -19,3 +19,9 @@ Confirm the precise target, downtime and recovery plan before changes such as a 
 People with Edit can test a saved LAN connection in Settings. Draft tests only dial public addresses. After a credential or guardrail change, inspect the service before retrying: it may already have acted on a dispatched request.
 
 A person can share resource cards from the standalone dashboard or session pane using **Send to Agent**. The standalone dashboard asks for a session and conversation; the session pane uses its own conversation. The person reviews the reference before sending.
+
+## Associate a guest with an existing SSH Machine
+
+Only people can use **SSH Machine association** in a guest’s **Details**. They need cluster **Edit** and native Machine **Use** in that workspace and must review the guest and Machine before selecting **Save association**. Ask them to verify the Machine’s destination and approved account in Pi’s own settings. The association adds no agent tool or execution permission. Dashboard references and Send to Agent previews never include it.
+
+Proxmox must report both the guest UID and registration time. Do not infer a link from a reused VMID, a guest name, or a stale dashboard. Where an in-place restore or rollback could preserve the identity, ask a cluster editor to forget and re-review the link.

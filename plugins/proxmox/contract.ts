@@ -28,6 +28,7 @@ import {
 	unknown,
 	viewer,
 } from "@earendil-works/pi-roam/v1";
+import { MachineId } from "@earendil-works/pi-roam/v1/environments";
 import {
 	DEFAULT_REFRESH_MINUTES,
 	MAX_REFRESH_MINUTES,
@@ -501,7 +502,7 @@ export const ClusterView = proxmoxPlugin.view("cluster");
  * - `Use` (Viewer+, people and agents): redacted summary, live cluster overview, curated workflows, and raw API requests.
  * - `Edit` (Editor+, people only): connection URL, TLS policy, `pi.secrets` token replacement/clearing, guardrails, and Test Connection.
  */
-export const ClusterKind = proxmoxPlugin.thing("cluster", {
+const ClusterKindV1 = proxmoxPlugin.thing("cluster", {
 	version: 1,
 	make: { atLeast: editor, for: "people" },
 	state: {
@@ -545,6 +546,46 @@ export const ClusterKind = proxmoxPlugin.thing("cluster", {
 	},
 	input: ProxmoxClusterInputSchema,
 });
+
+const GuestMachineFields = { type: oneOf("qemu", "lxc"), vmid: int({ min: 1, max: 999_999_999 }) } as const;
+export const GuestMachineSlot = obj(GuestMachineFields);
+export const GuestMachineSelection = obj({
+	...GuestMachineFields,
+	name: str({ min: 1, max: 255 }),
+	node: str({ min: 1, max: 255 }),
+});
+export type GuestMachineSelection = Static<typeof GuestMachineSelection>;
+const LinkRevision = str({ min: 36, max: 36 });
+
+// Methods only. Saved Machine descriptors never enter the dashboard's state, inventory, or worker tools.
+export const ClusterKind = ClusterKindV1.evolve((e) =>
+	e
+		.addMethod("machineLinkRevision", GuestMachineSlot, union([LinkRevision, nul()]))
+		.addMethod(
+			"reviewMachineLink",
+			obj({ guest: GuestMachineSelection, machine: MachineId, revision: union([LinkRevision, nul()]) }),
+			obj({ review: LinkRevision, registration: int({ min: 1 }), uidSuffix: str({ min: 6, max: 6 }), name: str() }),
+		)
+		.addMethod("saveMachineLink", obj({ review: LinkRevision }), LinkRevision)
+		.addMethod("openMachineLink", obj({ guest: GuestMachineSelection, revision: LinkRevision }), MachineId)
+		.addMethod("forgetMachineLink", obj({ guest: GuestMachineSlot, revision: LinkRevision }), nul())
+		.changeTick("edit", {
+			gives: [
+				"use",
+				"config",
+				"setConnection",
+				"setToken",
+				"clearToken",
+				"setSafety",
+				"testConnection",
+				"machineLinkRevision",
+				"reviewMachineLink",
+				"saveMachineLink",
+				"openMachineLink",
+				"forgetMachineLink",
+			],
+		}),
+);
 
 export type ClusterId = IdOf<typeof ClusterKind>;
 export const ClusterId = str<ClusterId>();

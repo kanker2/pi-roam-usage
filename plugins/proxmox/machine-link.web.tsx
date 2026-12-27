@@ -1,0 +1,243 @@
+import { Button, Stack } from "@earendil-works/elanor-react";
+import type { WorkspaceId } from "@earendil-works/pi-roam/v1";
+import type { MachineId } from "@earendil-works/pi-roam/v1/environments";
+import { SshHost } from "@earendil-works/pi-roam/v1/ssh";
+import {
+	type Access,
+	ConfirmPopover,
+	ErrorLine,
+	RowNote,
+	useAction,
+	useLinks,
+	useMessages,
+	useThings,
+} from "@earendil-works/pi-roam/v1/web";
+import { useId, useLayoutEffect, useRef, useState } from "react";
+import { LoadingStatus } from "../../shared/loading-status/loading-status.tsx";
+import { TargetPicker } from "../../shared/target-picker/target-picker.tsx";
+import { type ClusterKind, type GuestMachineSelection, messages } from "./contract.ts";
+import styles from "./proxmox.module.css";
+
+type Edit = Access<typeof ClusterKind.contract, "edit">;
+
+type Props = { workspace: WorkspaceId; guest: GuestMachineSelection; access: Edit };
+
+export function GuestMachineLink(props: Props) {
+	const { t } = useMessages(messages);
+	const [open, setOpen] = useState(false);
+	const disclosure = useRef<HTMLButtonElement>(null);
+	const id = useId();
+	return (
+		<Stack gap="small">
+			<div>
+				<Button
+					ref={disclosure}
+					density="compact"
+					hierarchy="tertiary"
+					aria-controls={open ? id : undefined}
+					aria-expanded={open}
+					onClick={() => setOpen(!open)}
+				>
+					{t("machineLinkHeading")}
+				</Button>
+			</div>
+			{open ? (
+				<div id={id}>
+					<MachineLinkControls {...props} onForget={() => disclosure.current?.focus()} />
+				</div>
+			) : null}
+		</Stack>
+	);
+}
+
+function MachineLinkControls({ workspace, guest, access, onForget }: Props & { onForget: () => void }) {
+	const { t } = useMessages(messages);
+	const links = useLinks();
+	const machines = useThings(workspace, { kind: SshHost });
+	const action = useAction(access);
+	const active = useRef(false);
+	const primary = useRef<HTMLButtonElement>(null);
+	const selectedBinding = useRef({ key: null as string | null, epoch: 0 });
+	const wantsFocus = useRef(false);
+	const [revision, setRevision] = useState<string | null>();
+	const [selected, setSelected] = useState<MachineId | null>(null);
+	const [review, setReview] = useState<{ review: string; registration: number; uidSuffix: string; name: string }>();
+	const { type, vmid } = guest;
+	const slot = { type, vmid };
+	const rows =
+		machines.kind === "ready"
+			? machines.rows.filter(
+					(row) => row.available && !row.hidden && row.kind === SshHost.name && row.ticks.includes("use"),
+				)
+			: [];
+	const options = rows.map((row) => ({
+		value: row.thing as MachineId,
+		label: rows.some((other) => other !== row && other.name === row.name) ? `${row.name} · ${row.thing}` : row.name,
+	}));
+	const current = rows.find((row) => row.thing === selected);
+	const candidateLabel = options.find((option) => option.value === selected)?.label;
+	const validReview = review && current?.name === review.name ? review : undefined;
+	const candidate = current ? JSON.stringify([current.thing, current.name, current.from]) : null;
+	useLayoutEffect(() => {
+		if (selectedBinding.current.key === candidate) return;
+		selectedBinding.current = { key: candidate, epoch: selectedBinding.current.epoch + 1 };
+		setReview(undefined);
+	}, [candidate]);
+	const refresh = () =>
+		action
+			.run((ctx) => access.machineLinkRevision(slot, ctx))
+			.then((result) => {
+				if (active.current && result.kind === "done") setRevision(result.value);
+			});
+
+	useLayoutEffect(() => {
+		active.current = true;
+		return () => {
+			active.current = false;
+		};
+	}, []);
+
+	// Read association metadata only on explicit expansion. The metadata read never contacts Proxmox.
+	const started = useRef(false);
+	useLayoutEffect(() => {
+		if (!started.current) {
+			started.current = true;
+			void refresh();
+		}
+	});
+
+	useLayoutEffect(() => {
+		if (action.pending || !wantsFocus.current) return;
+		wantsFocus.current = false;
+		if (document.activeElement === document.body) primary.current?.focus();
+	}, [action.pending]);
+
+	return (
+		<Stack gap="small" data-proxmox-machine-link="">
+			<RowNote>{t("machineLinkLead")}</RowNote>
+			{revision === undefined && action.pending ? <LoadingStatus label={t("machineLinkLoading")} /> : null}
+			<ErrorLine text={action.error} />
+			{revision === undefined ? (
+				action.error && (
+					<div>
+						<Button hierarchy="secondary" density="compact" onClick={() => void refresh()}>
+							{t("machineLinkRetry")}
+						</Button>
+					</div>
+				)
+			) : (
+				<>
+					{revision !== null && (
+						<div className={styles.itemMeta}>
+							<Button
+								density="compact"
+								disabled={action.pending}
+								hierarchy="secondary"
+								onClick={() => {
+									void action
+										.run((ctx) => access.openMachineLink({ guest, revision }, ctx))
+										.then((result) => {
+											if (active.current && result.kind === "done") {
+												links.open({ kind: "thing", thing: result.value, workspace }, { kind: "settings" });
+											}
+										});
+								}}
+							>
+								{t("machineLinkOpen")}
+							</Button>
+							<ConfirmPopover
+								act={t("machineLinkForget")}
+								title={t("machineLinkForgetTitle")}
+								text={t("machineLinkForgetNote")}
+								onConfirm={async (ctx) => {
+									await access.forgetMachineLink({ guest: slot, revision }, ctx);
+									if (active.current) {
+										setReview(undefined);
+										setRevision(null);
+										onForget();
+									}
+								}}
+								trigger={
+									<Button density="compact" disabled={action.pending} hierarchy="tertiary">
+										{t("machineLinkForget")}
+									</Button>
+								}
+							/>
+						</div>
+					)}
+					{validReview ? (
+						<output>
+							<RowNote>
+								{t(
+									"machineLinkReviewPair",
+									guest.name,
+									`${guest.type} #${vmid}`,
+									guest.node,
+									candidateLabel ?? validReview.name,
+									new Date(validReview.registration).toISOString(),
+									validReview.uidSuffix,
+								)}
+							</RowNote>
+							<RowNote>{revision === null ? t("machineLinkUseNote") : t("machineLinkReplaceNote")}</RowNote>
+						</output>
+					) : null}
+					{machines.kind === "loading" ? (
+						<LoadingStatus label={t("machineLinkMachinesLoading")} />
+					) : machines.kind !== "ready" ? (
+						<RowNote>{t("machineLinkMachinesUnavailable")}</RowNote>
+					) : options.length === 0 ? (
+						<RowNote>{t("machineLinkMachinesEmpty")}</RowNote>
+					) : (
+						<div className={styles.itemMeta}>
+							<TargetPicker
+								items={options}
+								label={t("machineLinkPick")}
+								placeholder={t("machineLinkPick")}
+								value={current ? selected : null}
+								onChange={(next) => {
+									if (action.pending) return;
+									setSelected(next);
+									setReview(undefined);
+								}}
+							/>
+							<Button
+								ref={primary}
+								density="compact"
+								disabled={!current || action.pending}
+								pending={action.pending}
+								hierarchy="secondary"
+								onClick={() => {
+									if (!current || selected === null) return;
+									wantsFocus.current = true;
+									if (validReview) {
+										const request = action.run((ctx) =>
+											access.saveMachineLink({ review: validReview.review }, ctx),
+										);
+										setReview(undefined);
+										void request.then((result) => {
+											if (active.current && result.kind === "done") setRevision(result.value);
+										});
+									} else {
+										const epoch = selectedBinding.current.epoch;
+										void action
+											.run((ctx) => access.reviewMachineLink({ guest, machine: selected, revision }, ctx))
+											.then((result) => {
+												if (
+													active.current &&
+													epoch === selectedBinding.current.epoch &&
+													result.kind === "done"
+												)
+													setReview(result.value);
+											});
+									}
+								}}
+							>
+								{validReview ? t("machineLinkUse") : t("machineLinkReview")}
+							</Button>
+						</div>
+					)}
+				</>
+			)}
+		</Stack>
+	);
+}

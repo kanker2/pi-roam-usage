@@ -24,6 +24,7 @@ import {
 	useHeld,
 	useLinks,
 	useMakeState,
+	useMe,
 	useMessages,
 	useThing,
 	useThings,
@@ -64,6 +65,7 @@ import {
 	validateProxmoxTokenId,
 } from "./contract.ts";
 import { ProxmoxIcon } from "./icon.tsx";
+import { GuestMachineLink } from "./machine-link.web.tsx";
 import styles from "./proxmox.module.css";
 import { Age, Resources } from "./resources.tsx";
 
@@ -730,6 +732,8 @@ export function ProxmoxClusterDashboard({
 	const { summary } = held.data;
 	const useAccess = held.can.use;
 	const canEdit = held.can.edit !== undefined;
+	const me = useMe();
+	const machineLinkEdit = me?.kind === "person" ? held.can.edit : undefined;
 
 	const [refreshMinutes] = usePreference(ProxmoxRefreshMinutesPreference);
 	const [autoRefresh] = usePreference(ProxmoxAutoRefreshPreference);
@@ -926,6 +930,25 @@ export function ProxmoxClusterDashboard({
 							busy={busy}
 							access={useAccess}
 							refresh={historyRefresh}
+							machineLink={
+								machineLinkEdit &&
+								((guest) => (
+									<GuestMachineLink
+										access={machineLinkEdit}
+										guest={{ type: guest.type, vmid: guest.vmid, name: guest.name, node: guest.node }}
+										key={JSON.stringify([
+											me?.kind === "person" ? me.person : "",
+											workspace,
+											thing,
+											guest.type,
+											guest.vmid,
+											guest.node,
+											guest.name,
+										])}
+										workspace={workspace}
+									/>
+								))
+							}
 						/>
 					) : null}
 				</div>
