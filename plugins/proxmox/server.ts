@@ -9,6 +9,7 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import {
 	allow,
+	arr,
 	BACKGROUND_CONTEXT,
 	bool,
 	type Context,
@@ -29,7 +30,7 @@ import {
 	union,
 	withAbortSignal,
 } from "@earendil-works/pi-roam/v1";
-import { ServerRuntime, thingServer } from "@earendil-works/pi-roam/v1/server";
+import { ServerRuntime, Things, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { Preferences } from "@earendil-works/pi-roam/v1/server/preferences";
 import { Secrets, valueUnavailable, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
 import { serveCredentialCleanup } from "../../shared/saved-connection/credential-cleanup.server.ts";
@@ -63,6 +64,7 @@ import {
 	type SetProxmoxConnection,
 	validateProxmoxTokenId,
 } from "./contract.ts";
+import { createMachineLinkReviews, MachineLinkSchema, machineLinkMethods } from "./machine-links.server.ts";
 import { proxmoxPlugin } from "./plugin.ts";
 import { ProxmoxSecretStaging } from "./staging.ts";
 
@@ -78,6 +80,9 @@ const StoredClusterRecordSchema = obj({
 	readOnly: bool(),
 	allowDestructive: bool(),
 	status: ProxmoxHealthStatusSchema,
+	machineLinks: arr(MachineLinkSchema, { max: 256 }),
+	// Keep the generation even after forgetting the last link, so a stale review of an empty slot cannot recreate it.
+	machineLinksGeneration: union([str({ min: 36, max: 36 }), nul()]),
 });
 type StoredClusterRecord = Static<typeof StoredClusterRecordSchema>;
 
@@ -93,24 +98,34 @@ const EMPTY_STORED_CLUSTER: StoredClusterRecord = {
 	readOnly: true,
 	allowDestructive: false,
 	status: EMPTY_PROXMOX_HEALTH_STATUS,
+	machineLinks: [],
+	machineLinksGeneration: null,
 };
 
 const ClusterRecord = proxmoxPlugin.thingValue(ClusterKind, "record", {
-	version: 3,
+	version: 5,
 	schema: StoredClusterRecordSchema,
 	empty: EMPTY_STORED_CLUSTER,
-	migrate: (old) => {
-		const { pendingSealed: _pending, ...stored } = old as Omit<
-			StoredClusterRecord,
-			"connectionRevision" | "credentialWriteFence"
-		> & {
-			readonly connectionRevision?: string | null;
-			readonly pendingSealed?: unknown;
-		};
-		// No outbound operation can turn an old pre-make seal into a saved credential.
-		return { ...stored, connectionRevision: stored.connectionRevision ?? null, credentialWriteFence: null };
-	},
+	migrate: migrateClusterRecord,
 });
+
+export function migrateClusterRecord(
+	old: import("@earendil-works/pi-roam/v1").JsonValue,
+	from: number,
+): StoredClusterRecord {
+	const { pendingSealed: _pending, ...stored } = old as Omit<StoredClusterRecord, "machineLinksGeneration"> & {
+		readonly pendingSealed?: unknown;
+	};
+	// No outbound operation can turn an old pre-make seal into a saved credential. Preserve the v3
+	// cleanup fence and any v4 associations; the new CAS generation changes on the first write.
+	return {
+		...stored,
+		connectionRevision: stored.connectionRevision ?? null,
+		credentialWriteFence: from >= 3 ? (stored.credentialWriteFence ?? null) : null,
+		machineLinks: from >= 4 ? stored.machineLinks : [],
+		machineLinksGeneration: null,
+	};
+}
 
 const OVERVIEW_CACHE_TTL_MS = 5_000;
 
@@ -212,6 +227,7 @@ export default defineFacet((host, self) => {
 	self.contribute(Preferences, [ProxmoxPanePreference, ProxmoxDefaultTimeframePreference]);
 
 	const staging = new ProxmoxSecretStaging();
+	const machineReviews = createMachineLinkReviews();
 	const overviewCache = new Map<
 		ClusterId,
 		{ expiresAt: number; stored: StoredClusterRecord; overview: ProxmoxClusterOverview }
@@ -231,6 +247,7 @@ export default defineFacet((host, self) => {
 			async () => {
 				gate.close();
 				staging.close();
+				machineReviews.clear();
 				overviewCache.clear();
 			},
 		);
@@ -297,6 +314,7 @@ export default defineFacet((host, self) => {
 	// 2. Workspace-inheritable `rcarmo.proxmox.cluster` Thing server.
 	thingServer(host, ClusterKind, {
 		policy: { restrict: {} },
+		accepts: { 1: {} },
 		values: [ClusterRecord],
 		making: async ({ thing, input, by }, ctx) => {
 			let baseUrl: string;
@@ -338,6 +356,8 @@ export default defineFacet((host, self) => {
 				readOnly: input.readOnly ?? EMPTY_STORED_CLUSTER.readOnly,
 				allowDestructive: input.allowDestructive ?? EMPTY_STORED_CLUSTER.allowDestructive,
 				status: secretToken ? { ...EMPTY_PROXMOX_HEALTH_STATUS, state: "unknown" } : EMPTY_PROXMOX_HEALTH_STATUS,
+				machineLinks: [],
+				machineLinksGeneration: null,
 			};
 			await ClusterRecord.start(thing, initial, ctx);
 		},
@@ -349,7 +369,7 @@ export default defineFacet((host, self) => {
 				await secrets.keepOnly({ thing }, ctx);
 			});
 		},
-		implement: ({ thing, caller, self: objSelf }) => {
+		implement: ({ thing, workspace, caller, self: objSelf }) => {
 			const record = ClusterRecord.at(objSelf, thing);
 			const runtime = objSelf.registry(ServerRuntime);
 			const secrets = objSelf.get(Secrets, {});
@@ -557,6 +577,17 @@ export default defineFacet((host, self) => {
 				});
 
 			return {
+				...machineLinkMethods({
+					thing,
+					workspace,
+					caller,
+					things: objSelf.get(Things, {}),
+					reviews: machineReviews,
+					readCurrent,
+					update: record.update,
+					withClusterAuth,
+					serialize: (ctx, run) => gate.edit(thing, ctx.abortSignal, run),
+				}),
 				summary: () => objSelf.derive([record.value], ([stored]) => toClusterSummary(stored)),
 				config: () => objSelf.derive([record.value], ([stored]) => toClusterConfig(stored)),
 

@@ -83,6 +83,47 @@ export const messages = proxmoxPlugin.messages({
 		showGuest: (name: string) => `Show details for ${name}`,
 		hideGuest: (name: string) => `Hide details for ${name}`,
 		guestDetails: "Details",
+		machineLinkHeading: "SSH Machine association",
+		machineLinkLead:
+			"To associate an SSH Machine, Proxmox must report the guest’s registration UID and time. Verify that the Machine points to this guest and uses the approved account (prefer a non-root account). Pi does not check the SSH destination or account here.",
+		machineLinkIndependentNote:
+			"You can add an SSH host or open an existing one in Pi’s workspace settings without a Proxmox association. Adding a host here will not link it to this guest or move the conversation.",
+		machineLinkAddHost: "Add SSH host",
+		machineLinkWorkspaceSettings: "Open workspace settings",
+		machineLinkLoading: "Checking the saved association…",
+		machineLinkMachinesLoading: "Loading SSH Machines…",
+		machineLinkMachinesUnavailable: "The workspace's SSH Machines could not be listed.",
+		machineLinkMachinesEmpty: "No SSH Machines with Use in this workspace.",
+		machineLinkPick: "Choose an SSH Machine",
+		machineLinkRetry: "Retry",
+		machineLinkReview: "Review association",
+		machineLinkReviewPair: (
+			guest: string,
+			id: string,
+			node: string,
+			machine: string,
+			registered: string,
+			uid: string,
+		) => `${guest} (${id}, ${node}) → ${machine}. Guest registered ${registered}; UID ends in ${uid}.`,
+		machineLinkUse: "Save association",
+		machineLinkUseNote:
+			"This saves an association in this workspace. It does not grant access or change where the conversation runs.",
+		machineLinkReplaceNote:
+			"Saving replaces this guest's association in this workspace. It does not grant access or change where the conversation runs.",
+		machineLinkOpen: "Open associated Machine",
+		machineLinkForget: "Forget association",
+		machineLinkForgetTitle: "Forget the saved SSH Machine association?",
+		machineLinkForgetNote: "This removes the association here. It leaves the guest and the SSH Machine unchanged.",
+		machineLinkUnavailable:
+			"The association is unavailable. You need cluster Edit and Machine Use here, and Pi must be able to check Proxmox.",
+		machineLinkGuestChanged:
+			"The selected guest changed or is no longer visible. Refresh the dashboard and review again.",
+		machineLinkIdentityMissing:
+			"Pi can’t verify this guest’s registration and won’t save or open an association. The guest may be locked, or its registration UID and time may be unavailable.",
+		machineLinkReviewChanged:
+			"The review or binding is out of date. Reopen SSH Machine association and review again. If the cluster connection changed, review a new association.",
+		machineLinkLimit:
+			"This cluster has reached its limit of 256 saved associations. Forget an old association before saving another.",
 		hideDetails: "Hide details",
 		template: "Template",
 		shared: "Shared",

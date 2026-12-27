@@ -1,6 +1,6 @@
 # Proxmox
 
-Compare resource use across Proxmox VE nodes, guests and storage pools in the **Proxmox** session pane. The dashboard is read-only. Agents need permission to change the cluster through Code Mode.
+Compare resource use across Proxmox VE nodes, guests and storage pools in the **Proxmox** session pane. The dashboard reads Proxmox without changing it. Agents need permission to change the cluster through Code Mode.
 
 [![Proxmox pane comparing one hour of resource usage on two nodes, with a running VM, an LXC container and storage usage for ZFS and NFS.](https://rcarmo.github.io/pi-roam-plugins/assets/screenshots/proxmox-pane.png)](https://rcarmo.github.io/pi-roam-plugins/assets/screenshots/proxmox-pane.png)
 
@@ -20,6 +20,20 @@ Choose **+ → Proxmox** in a session and select a cluster. Each section has its
 - Under **Nodes**, compare CPU, RAM and root filesystem usage for up to six nodes per page. Expand **I/O and network** for I/O wait and network rates.
 - Under **Guests**, select **VMs** for QEMU virtual machines or **LXC** for containers. Open **Details** to see CPU, RAM, disk activity and network traffic. Opening another guest closes the first.
 - Under **Storage**, check each pool’s node, content types, used space and total capacity.
+
+## Use an SSH Machine with a guest
+
+In a guest’s **Details**, open **SSH Machine association**. **Add SSH host** opens Pi’s native SSH form if the workspace lets you add one. Enter the guest’s own SSH destination and approved account, preferably non-root, and verify its host-key fingerprint through a trusted channel before accepting it. **Open workspace settings** lets you find existing SSH hosts. These native controls work without a Proxmox association. Adding a host opens its settings; it does not associate it with the guest or move a conversation.
+
+An SSH host belongs to the workspace where it is added and follows Pi’s normal inheritance and role rules in workspaces below it. People need native **Use** for hands-on access. Agents need native **Work here** to run commands. The Proxmox plugin makes no sharing or permission changes.
+
+To save an association, choose an existing Pi SSH Machine, select **Review association**, check the guest’s registration, then select **Save association**. Verify that the Machine points to the intended guest and account. Proxmox does not check the Machine’s SSH address, account or credentials.
+
+You need **Edit** on the cluster and native **Use** on the Machine in the workspace showing the dashboard. The association applies only there. Closing the panel cancels a pending save or forget where possible; it cannot undo a write that has already committed. **Open associated Machine** verifies the guest registration and your access again before opening Pi’s native Machine settings. It does not change sharing, start SSH, run a command or change where a conversation works. Pi owns the Machine’s settings and access, including edits made under the same Machine ID.
+
+Associations work for QEMU and LXC guests when the inventory reports a unique registration UID and registration time (`uid` and `rtime`). The upstream [`pve-manager` 9.2.33 release](https://github.com/proxmox/pve-manager/commit/4f451d4fc08d4eca21ac9fa855678c5da3d33058) added those fields to the cluster inventory for supported guests with `VM.Audit` access. For example, 9.2.21 cannot supply them through that inventory. Support depends on the fields returned for the individual guest, including on newer installations. Missing fields, templates, config locks and conflicting identities prevent linking. A VMID, SMBIOS UUID or optional QEMU generation ID does not substitute for the registration.
+
+A changed registration, moved native Thing or changed cluster connection invalidates the association. **Forget association** removes only Pi’s saved reference, including when you no longer have access to the Machine. If the Machine moves or you lose **Use** during the save, Pi can retain a reference without confirming the save. You cannot open it from there while the required binding or access is missing. A source editor can forget it or explicitly review and save a replacement. Some in-place restores and rollbacks preserve the registration; forget and review the association again after such an operation.
 
 ## Read and refresh the charts
 
