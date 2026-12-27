@@ -307,6 +307,7 @@ async function mount(
 		context,
 	);
 	test.after(() => page.close(context));
+	const tracker = <TrackerPane preferences={options.preferences ?? false} target={{ session, conversation }} />;
 	page.render(
 		<>
 			{options.closeRequests && (
@@ -315,8 +316,18 @@ async function mount(
 					<CloseReady contract={GiteaPaneClose} session={session} />
 				</>
 			)}
-			<TrackerPane preferences={options.preferences ?? false} target={{ session, conversation }} />
-			{options.withDisplay && <TrackerPane preferences />}
+			{options.withDisplay ? (
+				// The pane and the preferences modal scroll independently in Pi Roam. Keep that boundary in the fixture
+				// so a chart disappearing cannot move the preference being clicked, while both views stay mounted.
+				<div style={{ blockSize: "100dvh", display: "grid", gridTemplateRows: "repeat(2, minmax(0, 1fr))" }}>
+					<div style={{ display: "flex", minBlockSize: 0 }}>{tracker}</div>
+					<div style={{ overflow: "auto" }}>
+						<TrackerPane preferences />
+					</div>
+				</div>
+			) : (
+				tracker
+			)}
 		</>,
 	);
 	return {
@@ -850,54 +861,73 @@ it("shows branch push time separately from commit time and keeps quiet tracked r
 	await quiet.findByText(/Activity scan limit reached/);
 });
 
-it("applies and saves each of the personal activity filters without changing shared tracking", async (test) => {
-	const { screen, user, readPreference, log } = await mount(test, { withDisplay: true });
-	const display = within(await screen.findByRole("region", { name: "Activity display" }));
-	const repo = within(await screen.findByRole("region", { name: "team/public" }));
-	const privateRepo = within(await screen.findByRole("region", { name: "team/private" }));
-	const checks = [
-		["Stars", GiteaStarsPreference, () => repo.queryByRole("slider", { name: /Stars, last 30 days/ })],
-		["Issues", GiteaIssuesPreference, () => repo.queryByRole("slider", { name: /Issues opened, last 30 days/ })],
-		["Pull requests", GiteaPullsPreference, () => repo.queryByRole("slider", { name: /PRs opened, last 30 days/ })],
-		["Commits", GiteaCommitsPreference, () => privateRepo.queryByRole("region", { name: "Commits on main" })],
-	] as const;
-	const changedPr = () => repo.queryByRole("link", { name: longTitle });
-	const changedIssue = () => repo.queryByRole("link", { name: "Clarify when a scheduled refresh is paused" });
-	const details = repo.getByRole("button", { name: "Details: team/public · PR #7" });
-	await user.click(details);
-	await screen.findByText(fixtureDetail.description);
-	for (const [label, preference, visible] of checks) {
-		const control = display.getByRole("checkbox", { name: label });
-		assert.equal(control.getAttribute("aria-checked"), "true");
-		await waitFor(() => assert.equal(Boolean(visible()), true));
-		await user.click(control);
-		await waitFor(() => assert.equal(Boolean(visible()), false));
-		assert.deepEqual(await readPreference(preference), { version: 1, value: false });
-		if (label === "Issues") {
-			assert.equal(Boolean(changedIssue()), false);
-			assert.equal(Boolean(screen.queryByText(/1 issue/)), false);
+for (const viewport of [DESKTOP, PHONE]) {
+	it(`applies and saves each personal activity filter without changing shared tracking at ${viewport.width}px`, async (test) => {
+		const { screen, user, readPreference, log, behavior, loaded } = await mount(test, { withDisplay: true });
+		await behavior.setViewport(viewport, viewport.phone ? "dark" : "light");
+		const displayPanel = await screen.findByRole("region", { name: "Activity display" });
+		const display = within(displayPanel);
+		const repo = within(await screen.findByRole("region", { name: "team/public" }));
+		const privateRepo = within(await screen.findByRole("region", { name: "team/private" }));
+		const checks = [
+			["Stars", GiteaStarsPreference, () => repo.queryByRole("slider", { name: /Stars, last 30 days/ })],
+			["Issues", GiteaIssuesPreference, () => repo.queryByRole("slider", { name: /Issues opened, last 30 days/ })],
+			[
+				"Pull requests",
+				GiteaPullsPreference,
+				() => repo.queryByRole("slider", { name: /PRs opened, last 30 days/ }),
+			],
+			["Commits", GiteaCommitsPreference, () => privateRepo.queryByRole("region", { name: "Commits on main" })],
+		] as const;
+		const changedPr = () => repo.queryByRole("link", { name: longTitle });
+		const changedIssue = () => repo.queryByRole("link", { name: "Clarify when a scheduled refresh is paused" });
+		const details = repo.getByRole("button", { name: "Details: team/public · PR #7" });
+		await user.click(details);
+		await screen.findByText(fixtureDetail.description);
+		await loaded();
+		assert.ok(displayPanel.scrollWidth <= displayPanel.clientWidth + 1);
+		const displayTop = displayPanel.getBoundingClientRect().top + window.scrollY;
+		const setDisplay = async ([label, preference, visible]: (typeof checks)[number], checked: boolean) => {
+			const control = display.getByRole("checkbox", { name: label });
+			assert.equal(control.getAttribute("aria-checked"), String(!checked));
+			await user.click(control);
+			// A save changes both the panel control and the tracker. Wait for both before aiming the next click.
+			await waitFor(() => {
+				assert.equal(Boolean(visible()), checked);
+				assert.equal(control.getAttribute("aria-checked"), String(checked));
+				assert.notEqual(control.getAttribute("aria-disabled"), "true");
+			});
+			assert.deepEqual(await readPreference(preference), { version: 1, value: checked });
+			assert.ok(Math.abs(displayPanel.getBoundingClientRect().top + window.scrollY - displayTop) <= 1);
+		};
+		for (const check of checks) {
+			const [label, , visible] = check;
+			await waitFor(() => assert.equal(Boolean(visible()), true));
+			await setDisplay(check, false);
+			if (label === "Issues") {
+				assert.equal(Boolean(changedIssue()), false);
+				assert.equal(Boolean(screen.queryByText(/1 issue/)), false);
+			}
+			if (label === "Pull requests") {
+				assert.equal(Boolean(changedPr()), false);
+				assert.equal(Boolean(screen.queryByText(/2 PRs/)), false);
+				assert.equal(Boolean(repo.queryByRole("region", { name: "Details: team/public · PR #7" })), false);
+				assert.equal(Boolean(repo.queryByRole("button", { name: share })), false);
+			} else if (label !== "Commits") {
+				assert.equal(details.getAttribute("aria-expanded"), "true");
+			}
+			await setDisplay(check, true);
+			if (label === "Issues") assert.equal(Boolean(changedIssue()), true);
+			if (label === "Pull requests") assert.equal(Boolean(changedPr()), true);
 		}
-		if (label === "Pull requests") {
-			assert.equal(Boolean(changedPr()), false);
-			assert.equal(Boolean(screen.queryByText(/2 PRs/)), false);
-			assert.equal(Boolean(repo.queryByRole("region", { name: "Details: team/public · PR #7" })), false);
-			assert.equal(Boolean(repo.queryByRole("button", { name: share })), false);
-		} else if (label !== "Commits") {
-			assert.equal(details.getAttribute("aria-expanded"), "true");
-		}
-		await user.click(control);
-		await waitFor(() => assert.equal(Boolean(visible()), true));
-		assert.deepEqual(await readPreference(preference), { version: 1, value: true });
-		if (label === "Issues") assert.equal(Boolean(changedIssue()), true);
-		if (label === "Pull requests") assert.equal(Boolean(changedPr()), true);
-	}
-	for (const [label] of checks) await user.click(display.getByRole("checkbox", { name: label }));
-	await screen.findByText(/Stars, issues, pull requests and commits are hidden/);
-	assert.equal(screen.queryByText("30-day history unavailable"), null);
-	assert.equal(Boolean(privateRepo.queryByRole("region", { name: "Branch pushes" })), true);
-	assert.equal(Boolean(privateRepo.queryByText("Published releases")), true);
-	assert.equal(
-		log.calls.some(({ method }) => ["configure", "refresh", "connect", "write"].includes(method)),
-		false,
-	);
-});
+		for (const check of checks) await setDisplay(check, false);
+		await screen.findByText(/Stars, issues, pull requests and commits are hidden/);
+		assert.equal(screen.queryByText("30-day history unavailable"), null);
+		assert.equal(Boolean(privateRepo.queryByRole("region", { name: "Branch pushes" })), true);
+		assert.equal(Boolean(privateRepo.queryByText("Published releases")), true);
+		assert.equal(
+			log.calls.some(({ method }) => ["configure", "refresh", "connect", "write"].includes(method)),
+			false,
+		);
+	});
+}
