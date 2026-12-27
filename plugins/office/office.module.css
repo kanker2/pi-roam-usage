@@ -335,6 +335,8 @@
 }
 
 .pptxCanvas {
+	border: 0;
+	pointer-events: none;
 	display: block;
 	flex: 0 0 auto;
 	background: #ffffff;

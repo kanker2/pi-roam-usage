@@ -79,6 +79,8 @@ Legacy XLS uses the BIFF Workbook or Book stream from an unencrypted OLE2 file. 
 
 Each worksheet or delimited grid can have at most 100,000 rows and 1,024 columns. Worksheet ranges are limited to 250,000 cells across a workbook, including empty cells within those ranges. CSV and TSV count the fields present in the file. Workbooks can have up to 128 sheets and 4,096 merged regions covering at most 250,000 cells in total.
 
+Word and PowerPoint previews run their renderers in separate sandboxed browser frames. Pi Roam serves the renderer code locally. The frames receive checked file contents from the viewer, cannot fetch external resources and are discarded when rendering finishes (Word) or the viewer closes (PowerPoint).
+
 The spreadsheet viewer uses `@e965/xlsx` for workbook data, including number and date formats. It checks external links before displaying them. Both table viewers render cell text through React without `innerHTML`. For presentations, `pptxviewjs` draws slides on an HTML canvas and uses `chart.js` for charts.
 
 ## Installation

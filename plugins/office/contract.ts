@@ -19,6 +19,8 @@ import { MachineId } from "@earendil-works/pi-roam/v1/environments";
 import type { FileType } from "@earendil-works/pi-roam/v1/files";
 import { officePlugin } from "./plugin.ts";
 
+export const OFFICE_RENDERER = officePlugin.route("renderer");
+
 /** Binary Word-processing formats rendered by the Document viewer (`docx-preview`). */
 export const OFFICE_DOC_EXTENSIONS = ["docx"] as const;
 

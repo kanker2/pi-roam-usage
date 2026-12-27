@@ -141,7 +141,7 @@
     },
     "plugins/office": {
       "name": "@rcarmo/pi-roam-plugin-office",
-      "version": "0.1.11",
+      "version": "0.1.12",
       "dependencies": {
         "@e965/xlsx": "0.20.3",
         "chart.js": "4.6.4",

@@ -1,3 +1,4 @@
+// roam-test: server plugins/office/test/office.node.ts
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import * as XLSX from "@e965/xlsx";
@@ -129,14 +130,29 @@ for (const [extension, bookType] of [
 	});
 }
 
-it("attaches resize listener after async PPTX load and auto-fits the slide when compressed horizontally", async (test) => {
+it("renders and navigates a sandboxed PPTX, auto-fits on resize and removes the frame on unmount", async (test) => {
+	const p = "http://schemas.openxmlformats.org/presentationml/2006/main";
+	const a = "http://schemas.openxmlformats.org/drawingml/2006/main";
+	const r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+	const slide = (color: string) =>
+		strToU8(
+			`<p:sld xmlns:p="${p}" xmlns:a="${a}"><p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val="${color}"/></a:solidFill></p:bgPr></p:bg><p:spTree/></p:cSld></p:sld>`,
+		);
 	const pptxBytes = zipSync({
+		"_rels/.rels": strToU8(
+			`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${r}/officeDocument" Target="ppt/presentation.xml"/></Relationships>`,
+		),
+		"[Content_Types].xml": strToU8(
+			`<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>`,
+		),
 		"ppt/presentation.xml": strToU8(
-			'<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:sldSz cx="12192000" cy="6858000"/></p:presentation>',
+			`<p:presentation xmlns:p="${p}" xmlns:r="${r}"><p:sldIdLst><p:sldId id="256" r:id="rId1"/><p:sldId id="257" r:id="rId2"/></p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/></p:presentation>`,
 		),
-		"ppt/slides/slide1.xml": strToU8(
-			'<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>AutoFit Slide</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>',
+		"ppt/_rels/presentation.xml.rels": strToU8(
+			`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${r}/slide" Target="slides/slide1.xml"/><Relationship Id="rId2" Type="${r}/slide" Target="slides/slide2.xml"/></Relationships>`,
 		),
+		"ppt/slides/slide1.xml": slide("FF0000"),
+		"ppt/slides/slide2.xml": slide("0000FF"),
 	});
 	const pptxFile = makeBytesViewedFile(
 		"autofit.pptx",
@@ -185,6 +201,15 @@ it("attaches resize listener after async PPTX load and auto-fits the slide when 
 	stageW = 360;
 	window.dispatchEvent(new window.Event("resize"));
 	await waitFor(() => assert.equal(stage.dataset.fittedSize, "328x185"));
+	const frame = stage.querySelector("iframe")!;
+	assert.equal(frame.getAttribute("sandbox"), "allow-scripts");
+	await waitFor(() => assert.ok(status.kind === "failed" || frame.dataset.slide === "0"));
+	assert.equal(status.kind, "shown");
+	await page.user.click(page.screen.getByRole("button", { name: "Next slide" }));
+	await waitFor(() => assert.equal(frame.dataset.slide, "1"));
+	assert.ok(!("Chart" in window) && !("setImmediate" in window));
+	page.render(<div />);
+	await waitFor(() => assert.ok(!frame.isConnected));
 	assert.deepEqual(page.errors, []);
 });
 
@@ -665,6 +690,8 @@ it("keeps DOCX toggles and text matches in the sanitized shadow tree and preserv
 	const shadow = document.querySelector("[data-office-docx-host]")!.shadowRoot!;
 	assert.equal(document.querySelectorAll('[data-office-viewer="document"] [data-selectable]').length, 0);
 	assert.equal(shadow.querySelectorAll("script, iframe, style").length, 0);
+	assert.equal(document.querySelectorAll('[data-office-viewer="document"] iframe').length, 0);
+	assert.ok(!("setImmediate" in window));
 	const evilAnchor = Array.from(shadow.querySelectorAll<HTMLAnchorElement>("a")).find(
 		(a) => a.textContent === "ClickEvil",
 	);

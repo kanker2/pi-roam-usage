@@ -2,7 +2,7 @@
 // powered by PiClaw's exact libraries:
 // - `docx-preview` (0.4.1) inside an isolated ShadowRoot (`adoptedStyleSheets`) with DOM/CSS sanitization
 // - `@e965/xlsx` (0.20.3) for multi-sheet `.xlsx` / `.ods` / `.xls` workbooks
-// - `pptxviewjs` (1.2.0) + `chart.js` (4.6.3) + `jszip` (3.10.2) for `.pptx` slide decks
+// - `pptxviewjs` (1.2.0) + `chart.js` (4.6.4) + `jszip` (3.10.2) for `.pptx` slide decks
 // - `csv-grid.ts` for sortable, filterable `.csv` / `.tsv` data grids
 
 import * as XLSX from "@e965/xlsx";
@@ -23,9 +23,8 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import type { FileViewerProps, ViewedFile, ViewerStatus } from "@earendil-works/pi-roam/v1/web/files";
 import type { SidePartProps } from "@earendil-works/pi-roam/v1/web/transcript";
-import { renderAsync } from "docx-preview";
+import type { Options as DocxOptions } from "docx-preview";
 import { strFromU8 } from "fflate";
-import { PPTXViewer } from "pptxviewjs";
 import {
 	type KeyboardEvent,
 	useCallback,
@@ -43,6 +42,7 @@ import {
 	OFFICE_DOC_EXTENSIONS,
 	OFFICE_GRID_EXTENSIONS,
 	OFFICE_MAX_READ_BYTES,
+	OFFICE_RENDERER,
 	OFFICE_SHEET_EXTENSIONS,
 	OFFICE_SLIDE_EXTENSIONS,
 	type OfficeSpot,
@@ -318,6 +318,41 @@ function highlightShadowTextNodes(root: ParentNode, rawQuery: string): number {
 	return count;
 }
 
+// A sandboxed window has an opaque origin. Match both the frame and this navigation's
+// nonce before sending the checked package over its private port, never to a window.
+function connectRenderer(
+	frame: HTMLIFrameElement,
+	format: "docx" | "pptx",
+	ready: (port: MessagePort) => void,
+	fail: () => void,
+) {
+	const token = crypto.getRandomValues(new Uint32Array(4)).join("-");
+	let port: MessagePort | undefined;
+	const connect = (event: MessageEvent) => {
+		if (event.source !== frame.contentWindow || event.data !== token || !event.ports[0]) return;
+		window.removeEventListener("message", connect);
+		clearTimeout(timeout);
+		port = event.ports[0];
+		ready(port);
+	};
+	const timeout = setTimeout(() => {
+		window.removeEventListener("message", connect);
+		fail();
+	}, 15000);
+	window.addEventListener("message", connect);
+	frame.src = `${OFFICE_RENDERER}/${format}#${token}`;
+	return () => {
+		clearTimeout(timeout);
+		window.removeEventListener("message", connect);
+		if (port) {
+			port.onmessage = null;
+			port.close();
+		}
+		frame.removeAttribute("src");
+		delete frame.dataset.slide;
+	};
+}
+
 export function OfficeDocumentViewer({ file, onStatus, shareFile }: OfficeViewerProps) {
 	const { t } = useMessages(messages);
 	const loaded = useOfficeLoader(file, loadDocxFile, onStatus);
@@ -341,10 +376,12 @@ export function OfficeDocumentViewer({ file, onStatus, shareFile }: OfficeViewer
 		const hostEl = shadowHostRef.current;
 		if (!hostEl) return;
 
-		let cancelled = false;
-		const bodyStaging = hostEl.ownerDocument.createElement("div");
-		const styleStaging = hostEl.ownerDocument.createElement("div");
-		void renderAsync(loaded.bytes, bodyStaging, styleStaging, {
+		const frame = document.createElement("iframe");
+		frame.hidden = true;
+		frame.sandbox.add("allow-scripts");
+		frame.referrerPolicy = "no-referrer";
+		hostEl.before(frame);
+		const options: Partial<DocxOptions> = {
 			className: "docx",
 			inWrapper: true,
 			ignoreWidth: continuous,
@@ -361,57 +398,62 @@ export function OfficeDocumentViewer({ file, onStatus, shareFile }: OfficeViewer
 			renderComments: showComments,
 			renderAltChunks: false,
 			useBase64URL: true,
-		})
-			.then(() => {
-				if (cancelled) return;
-				sanitizeRenderedSubtree(bodyStaging);
-				const rawCss = Array.from(styleStaging.querySelectorAll("style"))
-					.map((s) => s.textContent ?? "")
-					.join("\n");
-				const cleanCss = `${SHADOW_DOCX_BASE_CSS}\n${sanitizeCssForShadowSheet(rawCss)}`;
+		};
+		const fail = () => reportStatus({ kind: "failed", text: t("parseFailed") });
+		const close = connectRenderer(
+			frame,
+			"docx",
+			(port) => {
+				port.onmessage = ({ data }) => {
+					close();
+					frame.remove();
+					if (typeof data?.html !== "string" || typeof data.css !== "string") return fail();
+					// Parse in inert template content. Sanitize before adopting any node or style.
+					const template = document.createElement("template");
+					template.innerHTML = data.html;
+					const bodyStaging = template.content;
+					sanitizeRenderedSubtree(bodyStaging);
+					const cleanCss = `${SHADOW_DOCX_BASE_CSS}\n${sanitizeCssForShadowSheet(data.css)}`;
 
-				const shadow = hostEl.shadowRoot ?? hostEl.attachShadow({ mode: "open" });
-				shadow.replaceChildren();
+					const shadow = hostEl.shadowRoot ?? hostEl.attachShadow({ mode: "open" });
+					shadow.replaceChildren();
 
-				if (typeof CSSStyleSheet !== "undefined" && "adoptedStyleSheets" in shadow) {
-					try {
-						const sheet = new CSSStyleSheet();
-						sheet.replaceSync(cleanCss);
-						shadow.adoptedStyleSheets = [sheet];
-					} catch {
-						// Ignore CSSOM parse differences in minimal DOM test shims.
+					if (typeof CSSStyleSheet !== "undefined" && "adoptedStyleSheets" in shadow) {
+						try {
+							const sheet = new CSSStyleSheet();
+							sheet.replaceSync(cleanCss);
+							shadow.adoptedStyleSheets = [sheet];
+						} catch {
+							// Ignore CSSOM parse differences in minimal DOM test shims.
+						}
 					}
-				}
 
-				const stage = hostEl.ownerDocument.createElement("div");
-				stage.className = "office-docx-stage";
-				const zoomBox = hostEl.ownerDocument.createElement("div");
-				zoomBox.className = "office-docx-zoom";
-				zoomBox.style.zoom = String(scaleRef.current);
-				while (bodyStaging.firstChild) {
-					zoomBox.appendChild(bodyStaging.firstChild);
-				}
-				stage.appendChild(zoomBox);
-				shadow.appendChild(stage);
-				stageContentRef.current = zoomBox;
+					const stage = hostEl.ownerDocument.createElement("div");
+					stage.className = "office-docx-stage";
+					const zoomBox = hostEl.ownerDocument.createElement("div");
+					zoomBox.className = "office-docx-zoom";
+					zoomBox.style.zoom = String(scaleRef.current);
+					while (bodyStaging.firstChild) {
+						zoomBox.appendChild(bodyStaging.firstChild);
+					}
+					stage.appendChild(zoomBox);
+					shadow.appendChild(stage);
+					stageContentRef.current = zoomBox;
 
-				const currentQuery = searchQueryRef.current;
-				if (currentQuery.trim()) {
-					setMatchCount(highlightShadowTextNodes(zoomBox, currentQuery));
-				} else {
-					setMatchCount(undefined);
-				}
-			})
-			.catch((err: unknown) => {
-				if (cancelled) return;
-				reportStatus({
-					kind: "failed",
-					text: err instanceof Error ? err.message : t("parseFailed"),
-				});
-			});
-
+					const currentQuery = searchQueryRef.current;
+					if (currentQuery.trim()) {
+						setMatchCount(highlightShadowTextNodes(zoomBox, currentQuery));
+					} else {
+						setMatchCount(undefined);
+					}
+				};
+				port.postMessage({ bytes: loaded.bytes, options });
+			},
+			fail,
+		);
 		return () => {
-			cancelled = true;
+			close();
+			frame.remove();
 		};
 	}, [loaded, continuous, showChanges, showComments, t]);
 
@@ -916,9 +958,9 @@ function supportsBrowserCanvas2d(): boolean {
 export function OfficePresentationViewer({ file, onStatus, shareFile }: OfficeViewerProps) {
 	const { t } = useMessages(messages);
 	const loaded = useOfficeLoader(file, loadPptxFile, onStatus);
-	const canvasRef = useRef<HTMLCanvasElement>(null);
+	const frameRef = useRef<HTMLIFrameElement>(null);
 	const stageRef = useRef<HTMLDivElement>(null);
-	const viewerRef = useRef<PPTXViewer | null>(null);
+	const portRef = useRef<MessagePort | null>(null);
 	const reportStatus = useEffectEvent(onStatus);
 
 	const [slideState, setSlideState] = useState<{
@@ -956,11 +998,11 @@ export function OfficePresentationViewer({ file, onStatus, shareFile }: OfficeVi
 			const stageH = stage.clientHeight || Math.round(rect?.height ?? 0) || intrinsicSlideH;
 			const fitted = computeFittedSlideSize(stageW, stageH, intrinsicSlideW, intrinsicSlideH, currentZoom);
 			stage.dataset.fittedSize = `${fitted.width}x${fitted.height}`;
-			const canvas = canvasRef.current;
-			if (canvas) {
-				canvas.style.aspectRatio = `${intrinsicSlideW} / ${intrinsicSlideH}`;
-				canvas.style.width = `${fitted.width}px`;
-				canvas.style.height = `${fitted.height}px`;
+			const frame = frameRef.current;
+			if (frame) {
+				frame.style.aspectRatio = `${intrinsicSlideW} / ${intrinsicSlideH}`;
+				frame.style.width = `${fitted.width}px`;
+				frame.style.height = `${fitted.height}px`;
 			}
 			return fitted;
 		},
@@ -969,104 +1011,60 @@ export function OfficePresentationViewer({ file, onStatus, shareFile }: OfficeVi
 
 	const zoomRef = useRef(zoom);
 	zoomRef.current = zoom;
-	const renderQueueRef = useRef<Promise<void>>(Promise.resolve());
-
-	const scheduleSlideRedraw = useCallback(() => {
-		const viewer = viewerRef.current;
-		const canvas = canvasRef.current;
-		if (!viewer || !canvas || viewer.getSlideCount() === 0) return;
-		syncCanvasScale(zoomRef.current);
-		renderQueueRef.current = renderQueueRef.current
-			.then(async () => {
-				if (viewerRef.current !== viewer) return;
-				syncCanvasScale(zoomRef.current);
-				await viewer.render(canvas, { quality: "high" });
-			})
-			.catch(() => {});
-	}, [syncCanvasScale]);
+	const currentIndex = useEffectEvent(() => clampedSlideIndex);
 
 	useEffect(() => {
-		if (!loaded || !canRenderCanvas) return;
-		const canvas = canvasRef.current;
-		if (!canvas) return;
-
-		let cancelled = false;
-		// Pre-size the canvas CSS box to the presentation's exact intrinsic aspect ratio BEFORE first render
-		// so PptxViewJS never initializes against the default 300×150 (2:1) HTML canvas box.
-		syncCanvasScale(zoomRef.current);
-		const viewer = new PPTXViewer({ canvas, enableThumbnails: false });
-		viewerRef.current = viewer;
-
-		void viewer
-			.loadFile(loaded.bytes)
-			.then(async () => {
-				if (cancelled) return;
-				setSlideState((prev) => ({ ...prev, count: viewer.getSlideCount() }));
-				syncCanvasScale(zoomRef.current);
-				await viewer.render(canvas, { quality: "high" });
-				syncCanvasScale(zoomRef.current);
-			})
-			.catch((err: unknown) => {
-				if (cancelled) return;
-				reportStatus({
-					kind: "failed",
-					text: err instanceof Error ? err.message : t("parseFailed"),
-				});
-			});
-
+		const frame = frameRef.current;
+		if (!loaded || !frame) return;
+		const fail = () => reportStatus({ kind: "failed", text: t("parseFailed") });
+		const close = connectRenderer(
+			frame,
+			"pptx",
+			(port) => {
+				portRef.current = port;
+				port.onmessage = ({ data }) => {
+					if (data?.failed) return fail();
+					if (
+						!Number.isSafeInteger(data?.count) ||
+						data.count < 1 ||
+						!Number.isSafeInteger(data.slide) ||
+						data.slide < 0 ||
+						data.slide >= data.count
+					)
+						return;
+					frame.dataset.slide = String(data.slide);
+					setSlideState((prev) => (prev.count === data.count ? prev : { ...prev, count: data.count }));
+				};
+				port.postMessage({ bytes: loaded.bytes, index: currentIndex() });
+			},
+			fail,
+		);
 		return () => {
-			cancelled = true;
-			viewerRef.current = null;
-			viewer.destroy();
+			portRef.current = null;
+			close();
 		};
-	}, [loaded, canRenderCanvas, syncCanvasScale, t]);
+	}, [loaded, t]);
 
 	useEffect(() => {
-		const viewer = viewerRef.current;
-		const canvas = canvasRef.current;
-		if (!viewer || !canvas || viewer.getSlideCount() === 0) return;
-		if (viewer.getCurrentSlideIndex() === clampedSlideIndex) return;
-		syncCanvasScale(zoomRef.current);
-		renderQueueRef.current = renderQueueRef.current
-			.then(async () => {
-				if (viewerRef.current !== viewer) return;
-				await viewer.goToSlide(clampedSlideIndex, canvas);
-				syncCanvasScale(zoomRef.current);
-				await viewer.render(canvas, { quality: "high" });
-			})
-			.catch(() => {});
-	}, [clampedSlideIndex, syncCanvasScale]);
+		portRef.current?.postMessage({ index: clampedSlideIndex });
+	}, [clampedSlideIndex]);
 
 	useLayoutEffect(() => {
-		syncCanvasScale(zoom);
-		const timer = setTimeout(() => {
-			scheduleSlideRedraw();
-		}, 90);
-		return () => clearTimeout(timer);
-	}, [zoom, syncCanvasScale, scheduleSlideRedraw]);
+		if (loaded) syncCanvasScale(zoom);
+	}, [loaded, zoom, syncCanvasScale]);
 
 	useEffect(() => {
-		if (!loaded) return;
 		const stage = stageRef.current;
-		if (!stage) return;
-		let debounceTimer: ReturnType<typeof setTimeout> | undefined;
-		const handleResize = () => {
-			syncCanvasScale(zoomRef.current);
-			if (debounceTimer !== undefined) clearTimeout(debounceTimer);
-			debounceTimer = setTimeout(() => {
-				scheduleSlideRedraw();
-			}, 120);
-		};
-		handleResize();
+		if (!loaded || !stage) return;
+		const handleResize = () => syncCanvasScale(zoomRef.current);
 		const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(handleResize) : undefined;
 		observer?.observe(stage);
 		window.addEventListener("resize", handleResize);
 		return () => {
 			observer?.disconnect();
 			window.removeEventListener("resize", handleResize);
-			if (debounceTimer !== undefined) clearTimeout(debounceTimer);
 		};
-	}, [loaded, syncCanvasScale, scheduleSlideRedraw]);
+	}, [loaded, syncCanvasScale]);
 
 	const matchingSlides = useMemo(() => {
 		const q = searchQuery.trim().toLowerCase();
@@ -1135,7 +1133,15 @@ export function OfficePresentationViewer({ file, onStatus, shareFile }: OfficeVi
 				>
 					<div className={zoom > 1 ? styles.pptxStageViewportZoomed : styles.pptxStageViewportFit}>
 						{canRenderCanvas ? (
-							<canvas className={styles.pptxCanvas} data-office-pptx-canvas="" ref={canvasRef} />
+							<iframe
+								className={styles.pptxCanvas}
+								data-office-pptx-canvas=""
+								ref={frameRef}
+								title={t("viewerPresentation")}
+								tabIndex={-1}
+								sandbox="allow-scripts"
+								referrerPolicy="no-referrer"
+							/>
 						) : (
 							<div className={styles.pptxOutlineCard} data-office-pptx-outline="">
 								<div className={styles.pptxOutlineHeader}>
