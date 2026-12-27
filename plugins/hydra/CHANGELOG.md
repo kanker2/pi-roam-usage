@@ -1,3 +1,7 @@
+## [0.3.5] - 2026-12-27
+
+- Change a paired host’s existing Linux execution account with `rebind --user NAME`. Hydra keeps the pairing, both homes and the retained release for binary rollback, and refuses while Work sessions are running.
+
 ## [0.3.4] - 2026-12-27
 
 - Fix enrolment on Fedora with SELinux enforcing. The installer corrects the library label on Hydra’s two systemd executables before starting them.

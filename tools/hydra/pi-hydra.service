@@ -1,4 +1,5 @@
 [Unit]
+ConditionPathExists=!/etc/systemd/system/.pi-hydra-rebind-closed
 Description=Hydra link to Pi Roam
 Requires=pi-hydra-env.socket
 After=network.target pi-hydra-env.socket

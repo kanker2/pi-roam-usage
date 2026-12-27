@@ -1,5 +1,7 @@
 #!/bin/sh
 set -eu
+# Account migration must not admit work even if a service is started directly.
+[ ! -e /etc/systemd/system/.pi-hydra-rebind-closed ] || exit 1
 uid=$(PATH=/usr/bin:/bin id -u)
 [ "$uid" != 0 ] || exit 1
 case $# in

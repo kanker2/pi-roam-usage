@@ -24,6 +24,8 @@ unit_names="$link $env_socket $env_service"
 release_files="pi-roam-hydra pi-env run-env $unit_names"
 boot_link=$unitdir/multi-user.target.wants/$link
 boot_socket=$unitdir/sockets.target.wants/$env_socket
+rebind_gate=$unitdir/.pi-hydra-rebind-closed
+rebind_condition='ConditionPathExists=!/etc/systemd/system/.pi-hydra-rebind-closed'
 account_comment='Pi Roam Hydra service'
 
 fail() { printf 'Hydra: %s\n' "$*" >&2; exit 1; }
@@ -72,8 +74,13 @@ account_name() {
     [ "${#1}" -le 32 ]
 }
 selected=
+rebind_user=
 case $#:${1:-} in
     0:) action=pair;;
+    3:rebind)
+        [ "$2" = --user ] && account_name "$3" || fail 'Specify rebind --user with an existing local non-root account.'
+        case $3 in root|pi-hydra|pi-hydra-link) fail 'Select an existing non-root account other than the Hydra service accounts.';; esac
+        rebind_user=$3; action=rebind;;
     2:--user)
         account_name "$2" || fail 'Invalid execution account name.'
         case $2 in
@@ -82,8 +89,8 @@ case $#:${1:-} in
         esac
         selected=$2; action=pair;;
     1:upgrade|1:rollback|1:uninstall) action=$1;;
-    1:--help) printf '%s\n' 'Usage: sh install.sh [--user NAME] < pairing-record | sh install.sh upgrade|rollback|uninstall'; exit 0;;
-    *) fail 'Pair with no arguments or --user NAME, or specify upgrade, rollback or uninstall.';;
+    1:--help) printf '%s\n' 'Usage: sh install.sh [--user NAME] < pairing-record | sh install.sh upgrade|rollback|uninstall | sh install.sh rebind --user NAME'; exit 0;;
+    *) fail 'Pair with no arguments or --user NAME, or specify upgrade, rollback, uninstall or rebind --user NAME.';;
 esac
 for cmd in awk cat chmod cmp env flock getent id install ln mkdir mktemp mv od readlink rm runuser sha256sum sleep stat sync systemctl systemd-analyze timeout uname; do
     command -v "$cmd" >/dev/null || fail "Required command not found: $cmd"
@@ -229,41 +236,49 @@ previous=-
 # binding, render only these directives. systemd resolves HOME, SHELL and ~
 # for the named User; paths from NSS are never inserted into unit syntax.
 custom_unit() {
-    awk -v mode="$2" -v user="$run_name" -v uid="$run_uid" -v gid="$run_gid" '
-        function directive(base, custom, n) {
+    awk -v mode="$2" -v user="$run_name" -v uid="$run_uid" -v gid="$run_gid" \
+        -v target_user="${3:-}" -v target_uid="${4:-}" -v target_gid="${5:-}" '
+        function directive(base, custom, replacement, n) {
             seen[n]++
             if ($0 != (mode == "render" ? base : custom)) invalid = 1
             if (mode == "render" && custom != "") print custom
+            if (mode == "retarget" && replacement != "") print replacement
         }
-        /^User=/ { directive("User=pi-hydra", "User=" user, 1); next }
-        /^Group=/ { directive("Group=pi-hydra", "Group=" gid, 2); next }
-        /^WorkingDirectory=/ { directive("WorkingDirectory=/var/lib/pi-hydra", "WorkingDirectory=~", 3); next }
+        /^User=/ { directive("User=pi-hydra", "User=" user, "User=" target_user, 1); next }
+        /^Group=/ { directive("Group=pi-hydra", "Group=" gid, "Group=" target_gid, 2); next }
+        /^WorkingDirectory=/ { directive("WorkingDirectory=/var/lib/pi-hydra", "WorkingDirectory=~", "WorkingDirectory=~", 3); next }
         /^ExecStart=/ {
             cmd = "ExecStart=/usr/local/lib/pi-hydra/current/run-env"
-            directive(cmd, cmd " " uid " " gid, 4); next
+            directive(cmd, cmd " " uid " " gid, cmd " " target_uid " " target_gid, 4); next
         }
-        /^Environment=HOME=/ { directive("Environment=HOME=/var/lib/pi-hydra", "", 5); next }
-        /^Environment=SHELL=/ { directive("Environment=SHELL=/bin/sh", "", 6); next }
+        /^Environment=HOME=/ { directive("Environment=HOME=/var/lib/pi-hydra", "", "", 5); next }
+        /^Environment=SHELL=/ { directive("Environment=SHELL=/bin/sh", "", "", 6); next }
         /^# Hydra execution account v1$/ { seen[7]++ }
-        mode == "render" { print }
+        mode != "check" { print }
         END {
-            for (i = 1; i <= 7; i++)
-                if (seen[i] != ((i == 5 || i == 6) && mode == "check" ? 0 : 1)) invalid = 1
+            for (i=1; i <= 7; i++)
+                if (seen[i] != ((i == 5 || i == 6) && mode != "render" ? 0 : 1)) invalid = 1
             exit invalid
         }' "$1"
 }
-valid_release() (
+release_name() {
+    case $1 in release.??????????) :;; *) return 1;; esac
+    case ${1#release.} in *[!a-zA-Z0-9]*) return 1;; esac
+}
+release_files_valid() (
     vr=$1
-    case $vr in release.??????????) :;; *) return 1;; esac
-    case ${vr#release.} in *[!a-zA-Z0-9]*) return 1;; esac
+    release_name "$vr" || return 1
     root_dir "$bin/$vr" || return 1
     for vf in $release_files; do
         case $vf in pi-env|pi-roam-hydra|run-env) vm=755;; *) vm=644;; esac
         [ ! -L "$bin/$vr/$vf" ] && [ -f "$bin/$vr/$vf" ] &&
             [ "$(stat -c '%u %a %h' -- "$bin/$vr/$vf")" = "$root_uid $vm 1" ] || return 1
     done
-    [ -z "$run_name" ] || custom_unit "$bin/$vr/$env_service" check
+    return 0
 )
+valid_release() {
+    release_files_valid "$1" && { [ -z "$run_name" ] || custom_unit "$bin/$1/$env_service" check; }
+}
 entrypoint_labels() (
     [ "$1" != - ] && [ -e "$selinux_enforce" ] || return 0
     valid_release "$1" || return 1
@@ -286,19 +301,86 @@ label_entrypoints() (
         chcon -h -t bin_t -- "$executable" && sync "$executable" || return 1
     done
 )
-pointer() {
+pointer_target() {
     if ! exists "$bin/$1"; then printf '%s\n' -; return; fi
-    [ -L "$bin/$1" ] || return 1
-    target=$(readlink -- "$bin/$1") && valid_release "$target" && printf '%s\n' "$target"
+    [ -L "$bin/$1" ] && readlink -- "$bin/$1"
+}
+pointer() (
+    target=$(pointer_target "$1") || return 1
+    [ "$target" = - ] || valid_release "$target" || return 1
+    printf '%s\n' "$target"
+)
+has_rebind_condition() {
+    awk -v expected="$rebind_condition" '
+        /^\[/ {unit=($0 == "[Unit]")}
+        unit && $0 == expected {n++}
+        END {exit !(n == 1)}' "$1"
+}
+guarded_release() {
+    has_rebind_condition "$bin/$1/$link" && has_rebind_condition "$bin/$1/$env_socket" &&
+        awk '$0 == "[ ! -e /etc/systemd/system/.pi-hydra-rebind-closed ] || exit 1" {found=1} END {exit !found}' "$bin/$1/run-env"
+}
+rebind_phase=
+load_rebind() {
+    case $managed_format in
+        hydra-install-v3-prepared) rebind_phase=prepared;;
+        hydra-install-v3-applied) rebind_phase=applied;;
+        *) ! exists "$rebind_gate" && [ "$(cat "$bin/.managed")" = "$managed_format" ]; return;;
+    esac
+    ! exists "$bin/.transaction" && [ "$(stat -c %s -- "$bin/.managed")" -le 16384 ] || return 1
+    if exists "$rebind_gate"; then private_file "$rebind_gate" || return 1; fi
+    {
+        IFS= read -r header && [ "$header" = "$managed_format" ] &&
+            read -r rb_format rb_old rb_oldprev rb_new rb_newprev rb_bl rb_bs rb_al rb_as extra &&
+            [ -z "$extra" ] && IFS= read -r before_line && IFS= read -r before_home &&
+            IFS= read -r after_line && IFS= read -r after_home &&
+            ! IFS= read -r extra && [ -z "$extra" ]
+    } < "$bin/.managed" || return 1
+    case $rb_format in hydra-install-v2|hydra-install-v3) :;; *) return 1;; esac
+    for flag in "$rb_bl" "$rb_bs" "$rb_al" "$rb_as"; do case $flag in 0|1) :;; *) return 1;; esac; done
+    release_name "$rb_old" && release_name "$rb_new" && [ "$rb_old" != "$rb_new" ] || return 1
+    if [ "$rb_oldprev" != - ]; then
+        release_name "$rb_oldprev" && release_name "$rb_newprev" &&
+            [ "$rb_oldprev" != "$rb_old" ] && [ "$rb_newprev" != "$rb_new" ] &&
+            [ "$rb_oldprev" != "$rb_new" ] && [ "$rb_newprev" != "$rb_old" ] &&
+            [ "$rb_oldprev" != "$rb_newprev" ] || return 1
+    else
+        [ "$rb_newprev" = - ] || return 1
+    fi
+    rb_before="$before_line
+$before_home"
+    rb_after="$after_line
+$after_home"
+    read -r rb_user _ <<BINDING
+$rb_after
+BINDING
+    account_name "$rb_user" && [ "$rb_before" != "$rb_after" ] || return 1
+    disk_current=$(pointer_target current) && disk_previous=$(pointer_target previous) || return 1
+    if [ "$rebind_phase" = prepared ]; then
+        { [ "$disk_current" = "$rb_old" ] || [ "$disk_current" = "$rb_new" ]; } &&
+            { [ "$disk_previous" = "$rb_oldprev" ] || [ "$disk_previous" = "$rb_newprev" ]; } &&
+            { [ "$run_binding" = "$rb_before" ] || [ "$run_binding" = "$rb_after" ]; } || return 1
+        current=$rb_old; previous=$rb_oldprev; run_binding=$rb_before
+    else
+        [ "$disk_current" = "$rb_new" ] && [ "$disk_previous" = "$rb_newprev" ] &&
+            [ "$run_binding" = "$rb_after" ] || return 1
+        current=$rb_new; previous=$rb_newprev
+    fi
+    read -r run_name run_uid run_gid run_group extra <<BINDING
+$run_binding
+BINDING
+    account_name "$run_name" && [ -z "$extra" ] && valid_release "$current" && guarded_release "$current" &&
+        { [ "$previous" = - ] || valid_release "$previous"; }
 }
 if exists "$bin"; then
     root_dir "$bin" && private_file "$bin/.managed" && private_file "$bin/.parent" ||
         fail 'Unmanaged or legacy Hydra installation. Back up the homes and consult installation.md; nothing was changed.'
-    case $(cat "$bin/.managed") in
+    IFS= read -r managed_format < "$bin/.managed" || fail 'Invalid Hydra installation receipt.'
+    case $managed_format in
         hydra-install-v1)
             ! exists "$bin/.run-account" || fail 'Unexpected execution account record; recover from a trusted backup.'
             [ -z "$selected" ] || fail 'This installation uses managed pi-hydra. Omit --user; changing the retained account in place is not supported.';;
-        hydra-install-v2)
+        hydra-install-v2|hydra-install-v3|hydra-install-v3-prepared|hydra-install-v3-applied)
             private_file "$bin/.run-account" && read -r run_name run_uid run_gid run_group extra < "$bin/.run-account" &&
                 account_name "$run_name" && [ -z "$extra" ] || fail 'Missing or invalid execution account record; recover from a trusted backup.'
             [ -z "$selected" ] || [ "$selected" = "$run_name" ] ||
@@ -307,13 +389,20 @@ if exists "$bin"; then
         *) fail 'Unrecognized Hydra installation receipt; nothing was changed.';;
     esac
     managed=yes
-    current=$(pointer current) && previous=$(pointer previous) || fail 'Invalid managed release pointer; recover from a trusted backup.'
+    load_rebind || fail 'Invalid Hydra account migration journal; recover from a trusted backup.'
+    if [ -n "$rebind_phase" ]; then
+        [ "$action" = rebind ] && [ "$rebind_user" = "$rb_user" ] ||
+            fail 'Interrupted account migration. Rerun rebind with the previously selected account to recover.'
+    else
+        current=$(pointer current) && previous=$(pointer previous) || fail 'Invalid managed release pointer; recover from a trusted backup.'
+    fi
     saved_parent=$(cat "$bin/.parent")
     if [ "$action" = pair ]; then
         [ "${saved_parent%% *}" = "$1" ] && [ "${saved_parent##* }" = "$3" ] ||
             fail 'Already configured for another parent or machine slot; retained state was not changed.'
     fi
 else
+    ! exists "$rebind_gate" || fail 'Hydra has a rebind gate but no managed state; recover from a trusted backup.'
     run_name=$selected
     for dir in "$linkhome" "$workhome"; do
         ! exists "$dir" || fail 'Unmanaged or legacy Hydra home. Back it up and consult installation.md; nothing was changed.'
@@ -374,6 +463,27 @@ check_units() (
     owned_link "$boot_link" "$unitdir/$link" && owned_link "$boot_socket" "$unitdir/$env_socket"
 )
 check_units || fail 'Conflicting Hydra unit, dependency or drop-in. Inspect the systemd unit search paths; nothing was changed.'
+# Global service/socket drop-ins can reset Conditions even when the unit
+# fragment matches. Allow normal distro drop-ins, but not condition overrides.
+check_rebind_dropins() (
+    paths=$(systemd-analyze unit-paths) || return 1
+    saved_ifs=$IFS; IFS='
+'
+    for d in $paths; do
+        IFS=$saved_ifs
+        for f in "$d"/service.d/*.conf "$d"/socket.d/*.conf; do
+            exists "$f" || continue
+            if [ -L "$f" ] && [ "$(readlink -e -- "$f")" = /dev/null ]; then continue; fi
+            [ -f "$f" ] && awk '/^[[:space:]]*Condition/ {bad=1} END {exit bad}' "$f" || return 1
+        done
+        IFS='
+'
+    done
+)
+if [ "$action" = rebind ] && [ -z "$rebind_phase" ]; then
+    command -v busctl >/dev/null || fail 'Changing the execution account requires systemd busctl.'
+    check_rebind_dropins || fail 'A systemd service or socket drop-in can override the account migration gate.'
+fi
 # A loaded transient unit or stale manager configuration need not have an on-disk file.
 check_loaded() (
     output=$(systemctl show --property=LoadState --property=FragmentPath "$1") || case $output in *LoadState=not-found*) :;; *) return 1;; esac
@@ -716,7 +826,109 @@ restore() (
     configure "$old" "$oldprev" "$bl" "$bs" && start_units "$al" "$as" && clear_transaction || return 1
     if [ -n "$original" ]; then link_file clean; fi
 )
+# Check jobs first: a queued service can become active before we inspect units.
+# Once the link and its socket are both closed there can be no new accepted job.
+rebind_idle() {
+    jobs=$(systemctl list-jobs --no-legend --no-pager) || return 2
+    queued=$(printf '%s\n' "$jobs" | awk '$2 == "pi-hydra.service" || $2 == "pi-hydra-env.socket" || $2 ~ /^pi-hydra-env@.*[.]service$/ {n++} END {print n+0}') || return 2
+    [ "$queued" = 0 ] || return 1
+    if active_channels; then return 1; else [ "$?" = 1 ] || return 2; fi
+}
+require_rebind_idle() {
+    if rebind_idle; then return 0; else
+        case $? in
+            1) fail 'Close active Hydra sessions and kept terminals before changing the execution account.';;
+            *) fail 'Could not inspect active or queued pi-env services.';;
+        esac
+    fi
+}
+rebind_binding_matches() (
+    run_name=$1
+    live_binding=$(execution_binding) && [ "$live_binding" = "$2" ]
+)
+rebind_units_match() (
+    for unit in $unit_names; do
+        if [ "$canonical_bin" = "$bin" ]; then
+            exact_link "$unitdir/$unit" "$bin/current/$unit" && cmp -s -- "$unitdir/$unit" "$bin/$1/$unit" || return 1
+        else
+            unit_file "$unitdir/$unit" && cmp -s -- "$unitdir/$unit" "$bin/$1/$unit" || return 1
+        fi
+    done
+)
+rebind_gate_effective() (
+    prefix=/org/freedesktop/systemd1/unit/
+    for unit in "$link" "$env_socket"; do
+        case $unit in
+            "$link") object=${prefix}pi_2dhydra_2eservice;;
+            "$env_socket") object=${prefix}pi_2dhydra_2denv_2esocket;;
+        esac
+        # A stopped, unreferenced unit can disappear between these calls.
+        # Retry loading it, but never proceed without seeing the condition.
+        conditions=
+        for attempt in 1 2 3; do
+            [ "$(systemctl show --property=LoadState --value "$unit")" = loaded ] || continue
+            if conditions=$(timeout -k 2 10 busctl --system get-property org.freedesktop.systemd1 "$object" \
+                org.freedesktop.systemd1.Unit Conditions 2>/dev/null); then break; fi
+            conditions=
+        done
+        printf '%s\n' "$conditions" | awk -v gate="$rebind_gate" '
+            $1 == "a(sbbsi)" && index($0, " \"ConditionPathExists\" false true \"" gate "\" ") {found=1}
+            END {exit !found}' || return 1
+    done
+)
+close_rebind_gate() (
+    if ! exists "$rebind_gate"; then
+        pending=$(mktemp "$unitdir/.rebind-gate.XXXXXXXXXX") || return 1
+        trap 'rm -f -- "$pending"' EXIT
+        printf '%s\n' closed > "$pending" && sync "$pending" && mv -fT -- "$pending" "$rebind_gate" || return 1
+    fi
+    private_file "$rebind_gate" && sync "$unitdir"
+)
+open_rebind_gate() {
+    if exists "$rebind_gate"; then
+        private_file "$rebind_gate" && rm -- "$rebind_gate" || return 1
+    fi
+    sync "$unitdir"
+}
+stop_for_rebind() {
+    # Stop even apparently inactive units to cancel a start already queued
+    # before the gate was closed. Do not stop any accepted pi-env unit.
+    systemctl stop "$link" "$env_socket" || return 1
+    for service in "$link" "$env_socket"; do
+        case $(unit_state "$service") in inactive|failed) :;; *) return 1;; esac
+    done
+}
+restore_rebind() (
+    binding=$(cat "$bin/.run-account") && disk_current=$(pointer_target current) &&
+        disk_previous=$(pointer_target previous) || return 1
+    read -r old_user _ <<BINDING
+$rb_before
+BINDING
+    rebind_binding_matches "$old_user" "$rb_before" || return 1
+    if [ "$binding" != "$rb_before" ] || [ "$disk_current" != "$rb_old" ] || [ "$disk_previous" != "$rb_oldprev" ] ||
+        ! rebind_units_match "$rb_old"; then
+        # A mixed installation is reachable only after the gate was made
+        # durable, with both old and new unit sets containing its condition.
+        private_file "$rebind_gate" && stop_for_rebind && rebind_idle &&
+            write_metadata .run-account "$rb_before" && configure "$rb_old" "$rb_oldprev" "$rb_bl" "$rb_bs" || return 1
+    fi
+    # Even matching bytes can be left by interrupted recovery before reload
+    # or fsync. Never open admission against a stale loaded configuration.
+    rebind_units_match "$rb_old" && sync "$bin" "$unitdir" && systemctl daemon-reload &&
+        open_rebind_gate && start_units "$rb_al" "$rb_as" &&
+        discard_rebind_releases "$rb_new" "$rb_newprev" && write_metadata .managed "$rb_format"
+)
+finish_rebind() (
+    # The commit must be durable before accepting new work, including on a
+    # retry after the rename of the journal but before the directory sync.
+    # The units now describe the committed account. Do not make reopening
+    # admission depend on querying a stopped unit that systemd may unload.
+    rebind_binding_matches "$rb_user" "$rb_after" && rebind_units_match "$rb_new" &&
+        sync "$bin" "$unitdir" && systemctl daemon-reload && open_rebind_gate &&
+        start_units "$rb_al" "$rb_as" && write_metadata .managed hydra-install-v3
+)
 transaction=no
+rebind_pending=no
 init_dir=
 cleanup() {
     status=$?
@@ -724,6 +936,10 @@ cleanup() {
     if [ "$transaction" = yes ] && exists "$bin/.transaction"; then
         printf '%s\n' 'Hydra: activation failed; restoring the previous deployment.' >&2
         if ! restore; then printf '%s\n' 'Hydra: automatic recovery incomplete. Retry maintenance with the verified installer.' >&2; status=1; fi
+    fi
+    if [ "$rebind_pending" = yes ] && IFS= read -r phase < "$bin/.managed" && [ "$phase" = hydra-install-v3-prepared ]; then
+        printf '%s\n' 'Hydra: account migration interrupted before activation; restoring the previous binding.' >&2
+        if ! restore_rebind; then printf '%s\n' 'Hydra: could not restore the binding. Retry the same rebind command to recover.' >&2; status=1; fi
     fi
     if [ -n "$init_dir" ] && [ -d "$init_dir" ]; then
         rm -f -- "$init_dir/.managed" "$init_dir/.parent" "$init_dir/.run-account"
@@ -735,6 +951,7 @@ trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
 if exists "$bin/.transaction"; then
+    [ "$action" != rebind ] || fail 'Recover the previous Hydra maintenance operation before changing accounts.'
     printf '%s\n' 'Hydra: recovering interrupted maintenance.' >&2
     restore || fail 'Could not restore the previous deployment; the recovery record was kept.'
     current=$(pointer current) && previous=$(pointer previous) || fail 'Invalid recovered release pointer.'
@@ -814,6 +1031,122 @@ require_idle_channels() {
     if active_channels; then fail 'Stop or close active Hydra sessions and kept terminals before uninstalling.'
     else [ "$?" = 1 ] || fail 'Could not inspect active pi-env services.'; fi
 }
+
+rebind_release_name() (
+    # Record staging names before creating them. mkdir below still claims
+    # each directory exclusively under the trusted installer lock.
+    suffix=$(od -An -v -tx1 -N5 -- /dev/urandom | awk '{for (i=1; i<=NF; i++) printf "%s", $i} END {print ""}') || return 1
+    hex "$suffix" 10 && ! exists "$bin/release.$suffix" && printf 'release.%s\n' "$suffix"
+)
+clone_for_rebind() (
+    [ "$1" != - ] || { [ "$2" = - ]; return; }
+    valid_release "$1" && release_name "$2" || return 1
+    source=$bin/$1
+    staged=$bin/$2
+    mkdir -m 700 -- "$staged" || return 1
+    read -r to_user to_uid to_gid _ <<BINDING
+$rb_after
+BINDING
+    for f in $release_files; do
+        case $f in pi-env|pi-roam-hydra|run-env) mode=755;; *) mode=644;; esac
+        if [ "$f" = "$env_service" ]; then
+            custom_unit "$source/$f" retarget "$to_user" "$to_uid" "$to_gid" > "$staged/$f" &&
+                chmod "$mode" -- "$staged/$f" || return 1
+        elif [ -e "$selinux_enforce" ]; then
+            install --preserve-context -m "$mode" -- "$source/$f" "$staged/$f" || return 1
+        else
+            install -m "$mode" -- "$source/$f" "$staged/$f" || return 1
+        fi
+        if [ "$f" = "$link" ] || [ "$f" = "$env_socket" ]; then
+            # A retained binary can predate the gate. Its staged unit must
+            # still support account migrations after a binary rollback.
+            if ! has_rebind_condition "$staged/$f"; then
+                awk -v gate="$rebind_condition" '
+                    {print}
+                    $0 == "[Unit]" {print gate; n++}
+                    END {exit !(n == 1)}' "$source/$f" > "$staged/$f" || return 1
+            fi
+            has_rebind_condition "$staged/$f" || return 1
+        fi
+        sync "$staged/$f" || return 1
+    done
+    chmod 755 -- "$staged" && sync "$staged" "$bin" || return 1
+    run_name=$to_user; run_uid=$to_uid; run_gid=$to_gid
+    valid_release "$2" && labels=$(entrypoint_labels "$2") && label_entrypoints "$2" "$labels"
+)
+discard_rebind_releases() (
+    for copy in "$@"; do
+        [ "$copy" != - ] || continue
+        release_name "$copy" || return 1
+        exists "$bin/$copy" || continue
+        root_dir "$bin/$copy" || return 1
+        for f in $release_files; do rm -f -- "$bin/$copy/$f" || return 1; done
+        rmdir -- "$bin/$copy" || return 1
+    done
+    sync "$bin"
+)
+if [ "$action" = rebind ]; then
+    if [ "$rebind_phase" = prepared ]; then
+        restore_rebind || fail 'Could not recover the old binding; the migration journal was kept.'
+        fail 'Restored the old binding after an interrupted migration. Rerun rebind to apply the change.'
+    fi
+    if [ "$rebind_phase" = applied ]; then
+        finish_rebind || fail 'The new binding is committed. Rerun the same rebind command to finish activation.'
+        prune_releases "$rb_new" "$rb_newprev" || printf '%s\n' 'Hydra: unused release files remain; inspect the installation directory.' >&2
+        printf '%s\n' 'Hydra execution account changed; pairing and both homes were retained.'
+        exit 0
+    fi
+    [ "$managed" = yes ] && [ -n "$run_name" ] && [ "$current" != - ] ||
+        fail 'Rebind requires an installed Hydra deployment using an existing local execution account.'
+    if [ "$rebind_user" = "$run_name" ]; then printf '%s\n' 'Hydra already uses that execution account.'; exit 0; fi
+    guarded_release "$current" && rebind_units_match "$current" ||
+        fail 'Upgrade Hydra from this verified bundle before changing accounts.'
+    rebind_gate_effective || fail 'The loaded Hydra units do not have the account migration gate.'
+    rb_user=$rebind_user
+    rb_before=$run_binding
+    rb_after=$(run_name=$rb_user; execution_binding) ||
+        fail 'The new account must be unique and local with a non-root UID and group, and own its canonical home.'
+    read -r _ to_uid to_gid _ <<BINDING
+$rb_after
+BINDING
+    [ "$to_uid" != "$link_uid" ] && [ "$to_gid" != "$link_gid" ] ||
+        fail 'The execution account must not share the link service UID or primary GID.'
+    require_rebind_idle
+    rb_format=$managed_format; rb_old=$current; rb_oldprev=$previous
+    rb_bl=$(flag "$boot_link"); rb_bs=$(flag "$boot_socket")
+    rb_al=$(active_flag "$link") && rb_as=$(active_flag "$env_socket") || fail 'Hydra units could not be inspected; retry shortly.'
+    rb_new=$(rebind_release_name) || fail 'Could not reserve a staged release name.'
+    rb_newprev=-
+    if [ "$rb_oldprev" != - ]; then
+        rb_newprev=$(rebind_release_name) && [ "$rb_newprev" != "$rb_new" ] || fail 'Could not reserve a retained release name.'
+    fi
+    # The receipt is also the journal. An older installer must refuse it
+    # from the first durable change, even after an interrupted migration.
+    rb_record="$rb_format $rb_old $rb_oldprev $rb_new $rb_newprev $rb_bl $rb_bs $rb_al $rb_as
+$rb_before
+$rb_after"
+    rebind_pending=yes
+    write_metadata .managed "hydra-install-v3-prepared
+$rb_record"
+    # The gate lives on the unit filesystem and is synced before publishing
+    # mixed deployment metadata. It also blocks starts via external units.
+    close_rebind_gate && systemctl daemon-reload && rebind_gate_effective && stop_for_rebind ||
+        fail 'Could not stop admission for the account change.'
+    require_rebind_idle
+    clone_for_rebind "$rb_old" "$rb_new" && clone_for_rebind "$rb_oldprev" "$rb_newprev" ||
+        fail 'Could not stage releases for the new account.'
+    rebind_binding_matches "$run_name" "$rb_before" && rebind_binding_matches "$rb_user" "$rb_after" ||
+        fail 'An execution account changed while staging Hydra; neither home was modified.'
+    write_metadata .run-account "$rb_after"
+    configure "$rb_new" "$rb_newprev" "$rb_bl" "$rb_bs" || fail 'Could not configure Hydra for the new account.'
+    write_metadata .managed "hydra-install-v3-applied
+$rb_record" || fail 'Could not commit the account change; retry the same rebind command.'
+    finish_rebind || fail 'The new binding is committed. Rerun the same rebind command to finish activation.'
+    rebind_pending=no
+    prune_releases "$rb_new" "$rb_newprev" || printf '%s\n' 'Hydra: unused release files remain; inspect the installation directory.' >&2
+    printf '%s\n' 'Hydra execution account changed; pairing and both homes were retained.'
+    exit 0
+fi
 
 old_bl=$(flag "$boot_link"); old_bs=$(flag "$boot_socket")
 old_al=$(active_flag "$link") && old_as=$(active_flag "$env_socket") || fail 'Hydra units could not be inspected; retry shortly.'

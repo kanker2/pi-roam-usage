@@ -91,6 +91,12 @@ elif op == 'install':
     # Model ownership via stat; filesystem permission modes and all renames are real.
     if '-o' in args:
         args = args[:args.index('-o')] + args[args.index('-g') + 2:]
+    if '--preserve-context' in args:
+        args.remove('--preserve-context') # Fixture host need not run SELinux.
+        source, target = map(lambda value: Path(value).resolve(), args[-2:])
+        if str(source) in d.get('labels', {}):
+            d['labels'][str(target)] = d['labels'][str(source)]
+            save('copy label ' + target.name)
     os.execv('/usr/bin/install', ['install', *args])
 elif op == 'stat':
     assert args[0] == '-c'
@@ -130,6 +136,8 @@ elif op == 'chcon':
     d.setdefault('labels', {})[str(file)] = 'bin_t'
     save('label ' + file.name)
 elif op == 'od':
+    if args[-1] == '/dev/urandom':
+        os.execv('/usr/bin/od', ['od', *args])
     # Architecture check is real shell/awk; mock just the header so the
     # fake binaries can be executable version-reporting scripts on either CPU.
     m = d.get('elf_override', 62 if d['arch'] == 'x86_64' else 183)
@@ -138,11 +146,21 @@ elif op == 'systemd-analyze':
     assert args == ['unit-paths']
     print(units)
     print(root / 'vendor')
+elif op == 'busctl':
+    assert args[:3] == ['--system', 'get-property', 'org.freedesktop.systemd1']
+    assert args[-2:] == ['org.freedesktop.systemd1.Unit', 'Conditions']
+    unit = {'pi_2dhydra_2eservice': link, 'pi_2dhydra_2denv_2esocket': sock}[args[3].rsplit('/', 1)[1]]
+    if not d.get('missing_loaded_gate') and 'ConditionPathExists=!/etc/systemd/system/.pi-hydra-rebind-closed' in (units / unit).read_text():
+        print(f'a(sbbsi) 1 "ConditionPathExists" false true "{units / ".pi-hydra-rebind-closed"}" 0')
+    else:
+        print('a(sbbsi) 0')
 elif op == 'systemctl':
     cmd, *rest = args
     if cmd == 'show':
         if '--property=Version' in rest:
             print(d['systemd'])
+        elif rest[:2] == ['--property=LoadState', '--value']:
+            print('loaded' if (units / rest[-1]).exists() else 'not-found')
         elif '--property=ActiveState' in rest:
             unit = rest[-1]
             print('active' if unit in d['active'] else 'inactive')
@@ -159,6 +177,9 @@ elif op == 'systemctl':
     elif cmd == 'start':
         unit = rest[-1]
         assert (units / unit).exists()
+        if (units / '.pi-hydra-rebind-closed').is_file() and 'ConditionPathExists=!/etc/systemd/system/.pi-hydra-rebind-closed' in (units / unit).read_text():
+            save('gated start ' + unit)
+            sys.exit(0)
         if d.get('kill_start') == unit:
             del d['kill_start']
             save('interrupted start ' + unit)
@@ -177,16 +198,27 @@ elif op == 'systemctl':
             (home / 'invite').unlink()
         save('start ' + unit)
     elif cmd == 'stop':
-        unit = rest[-1]
-        assert unit in (link, sock)
-        d['active'].remove(unit)
-        save('stop ' + unit)
+        for unit in rest:
+            assert unit in (link, sock)
+            if unit in d['active']:
+                d['active'].remove(unit)
+            if unit == sock and d.pop('accept_while_stopping', False):
+                d['jobs'] = True
+            save('stop ' + unit)
     elif cmd == 'daemon-reload':
+        if d.pop('kill_reload', False):
+            save('interrupted reload')
+            os.kill(os.getppid(), signal.SIGKILL)
+            sys.exit(1)
         save(cmd)
     elif cmd == 'list-units':
         assert rest[-1] == 'pi-hydra-env@*.service'
         if d['channels']:
             print('pi-hydra-env@one.service loaded active running')
+    elif cmd == 'list-jobs':
+        assert rest == ['--no-legend', '--no-pager']
+        if d.get('jobs'):
+            print('18 pi-hydra-env@one.service start waiting')
     else:
         raise AssertionError(args)
 else:
@@ -214,7 +246,7 @@ class Installer(unittest.TestCase):
         stub = self.commands / "stub"
         stub.write_text(f"#!{sys.executable}\n" + STUB)
         stub.chmod(0o700)
-        for c in "uname id getent groupadd useradd install stat chcon od systemd-analyze systemctl".split():
+        for c in "uname id getent groupadd useradd install stat chcon od systemd-analyze systemctl busctl".split():
             (self.commands / c).symlink_to(stub.name)
         self.command("sleep", "exit 0")
         self.command("runuser", f'''
@@ -247,6 +279,22 @@ exec "$@"
         kill_flag = shlex.quote(str(self.root / "kill-labelled-activation"))
         script = script.replace(label_before_stop, label_before_stop.replace(
             '\nbl=', f'\nif [ -e {kill_flag} ]; then rm -- {kill_flag}; kill -KILL $$; fi\nbl='))
+        # Interrupt the durable receipt rename before syncing its parent.
+        metadata_move = 'mv -fT -- "$mt" "$bin/$1" && sync "$bin"'
+        self.assertEqual(script.count(metadata_move), 1)
+        prepare_kill = shlex.quote(str(self.root / "kill-before-prepare-sync"))
+        commit_kill = shlex.quote(str(self.root / "kill-before-account-sync"))
+        hook = (
+            'mv -fT -- "$mt" "$bin/$1" && { case "$1:$2" in '
+            f'.managed:hydra-install-v3-prepared*) if [ -e {prepare_kill} ]; then rm -- {prepare_kill}; kill -KILL $$; fi;; '
+            f'.managed:hydra-install-v3-applied*) if [ -e {commit_kill} ]; then rm -- {commit_kill}; kill -KILL $$; fi;; '
+            'esac; sync "$bin"; }'
+        )
+        script = script.replace(metadata_move, hook)
+        commit_account = '    write_metadata .managed "hydra-install-v3-applied'
+        self.assertEqual(script.count(commit_account), 1)
+        kill_flag = shlex.quote(str(self.root / "kill-before-account-commit"))
+        script = script.replace(commit_account, f'    if [ -e {kill_flag} ]; then rm -- {kill_flag}; kill -KILL $$; fi\n' + commit_account)
         (self.bundle / "install.sh").write_text(script)
         for f in ("run-env", "pi-hydra.service", "pi-hydra-env.socket", "pi-hydra-env@.service"):
             shutil.copyfile(SOURCES / f, self.bundle / f)
@@ -627,6 +675,180 @@ exec "$@"
             self.assertEqual((prior.st_ino, prior.st_mtime_ns, prior.st_ctime_ns, prior.st_mode),
                              (current.st_ino, current.st_mtime_ns, current.st_ctime_ns, current.st_mode))
 
+    def install_rebind_fixture(self, old_installer_units=False):
+        first_home, accounts = self.existing_account()
+        target_home = self.root / "agent home %h"
+        target_home.mkdir()
+        (target_home / "keep").write_bytes(b"not managed by Hydra either\n")
+        self.config(accounts=accounts | {
+            "agent": {"uid": 7030, "gid": 7040, "home": str(target_home),
+                      "comment": "Agent", "shell": "/bin/bash", "no_group": True},
+            "agent-group": {"gid": 7040},
+        })
+        if old_installer_units:
+            for name in ("pi-hydra.service", "pi-hydra-env.socket"):
+                path = self.bundle / name
+                path.write_text(path.read_text().replace("ConditionPathExists=!/etc/systemd/system/.pi-hydra-rebind-closed\n", ""))
+            wrapper = self.bundle / "run-env"
+            wrapper.write_text(wrapper.read_text().replace("[ ! -e /etc/systemd/system/.pi-hydra-rebind-closed ] || exit 1\n", ""))
+        self.run_installer("--user", "work-user")
+        return first_home, target_home
+
+    def assert_rebound(self, target_home):
+        current = os.readlink(self.bin / "current")
+        self.assert_deployment(current)
+        self.assertEqual((self.bin / ".managed").read_text(), "hydra-install-v3\n")
+        self.assertEqual((self.bin / ".run-account").read_text(), f"agent 7030 7040 agent-group\n{target_home}\n")
+        self.assertFalse((self.units / ".pi-hydra-rebind-closed").exists())
+        unit = (self.units / "pi-hydra-env@.service").read_text().splitlines()
+        for field in ("User=agent", "Group=7040", "WorkingDirectory=~", "NoNewPrivileges=yes",
+                      "CapabilityBoundingSet=", "ExecStart=/usr/local/lib/pi-hydra/current/run-env 7030 7040"):
+            self.assertIn(field, unit)
+        self.assertFalse(any(line.startswith(("Environment=HOME=", "Environment=SHELL=")) for line in unit))
+        self.assertNotIn(str(target_home), "\n".join(unit))
+        self.assertEqual((self.home / "key").read_bytes(), b"k" * 32)
+        self.assertFalse((self.home / "invite").exists())
+        return current
+
+    def test_rebind_preserves_pairing_homes_and_binary_rollback(self):
+        self.immutable_local()
+        (self.root / "selinux-enforce").write_text("1\n")
+        first_home, target_home = self.install_rebind_fixture(old_installer_units=True)
+        self.assertIn("Upgrade Hydra", self.run_installer("rebind", "--user", "agent", code=1))
+        for name in ("pi-hydra.service", "pi-hydra-env.socket", "run-env"):
+            shutil.copyfile(SOURCES / name, self.bundle / name)
+        self.fake_binary("pi-roam-hydra", "0.1.1")
+        self.run_installer("upgrade")
+        old, oldprev = [os.readlink(self.bin / key) for key in ("current", "previous")]
+        tracked = (self.home / "key", self.home / "parent", self.bin / ".submitted", first_home / "keep", target_home / "keep")
+        before = [(p.stat().st_ino, p.read_bytes()) for p in tracked]
+        self.assertIn("pairing and both homes were retained", self.run_installer("rebind", "--user", "agent"))
+        new = self.assert_rebound(target_home)
+        self.assertNotIn(new, (old, oldprev))
+        self.assertEqual(before, [(p.stat().st_ino, p.read_bytes()) for p in tracked])
+        self.assertEqual(sorted(p.name for p in target_home.iterdir()), ["keep"])
+        previous = os.readlink(self.bin / "previous")
+        for release in (new, previous):
+            for name in ("pi-roam-hydra", "run-env"):
+                self.assertEqual(self.state()["labels"][str((self.bin / release / name).resolve())], "bin_t")
+            for name in ("pi-hydra.service", "pi-hydra-env.socket"):
+                self.assertIn("ConditionPathExists=!/etc/systemd/system/.pi-hydra-rebind-closed", (self.bin / release / name).read_text())
+        self.assertIn("0.1.1", subprocess.check_output([self.bin / new / "pi-roam-hydra", "--version"], text=True))
+        self.run_installer("rollback")
+        self.assertEqual(self.assert_rebound(target_home), previous)
+        self.assertIn("0.1.0", subprocess.check_output([self.bin / previous / "pi-roam-hydra", "--version"], text=True))
+        self.config(events=[])
+        self.assertIn("already uses that execution account", self.run_installer("rebind", "--user", "agent"))
+        self.assertEqual(self.state()["events"], [])
+
+    def test_rebind_refuses_nonlocal_reserved_busy_and_queued_work(self):
+        self.install_rebind_fixture()
+        release = os.readlink(self.bin / "current")
+        self.config(events=[])
+        self.assertIn("unique and local", self.run_installer("rebind", "--user", "missing", code=1))
+        self.assertIn("Hydra service accounts", self.run_installer("rebind", "--user", "pi-hydra-link", code=1))
+        for state in ({"channels": True, "jobs": False}, {"channels": False, "jobs": True}):
+            self.config(**state)
+            self.assertIn("Close active Hydra sessions", self.run_installer("rebind", "--user", "agent", code=1))
+        self.assertEqual(self.state()["events"], [])
+        self.assert_custom_deployment(release)
+        retained = sorted(x.name for x in self.bin.iterdir())
+        self.config(channels=False, jobs=False, accept_while_stopping=True)
+        self.assertIn("Close active Hydra sessions", self.run_installer("rebind", "--user", "agent", code=1))
+        self.assertEqual(sorted(x.name for x in self.bin.iterdir()), retained)
+        self.assertEqual((self.bin / ".managed").read_text(), "hydra-install-v2\n")
+        self.assertFalse((self.units / ".pi-hydra-rebind-closed").exists())
+        self.assert_custom_deployment(release)
+        self.assertTrue(self.state()["jobs"])
+
+    def test_rebind_recovery_before_commit_restores_old_binding(self):
+        self.install_rebind_fixture()
+        old = os.readlink(self.bin / "current")
+        before = (self.bin / ".run-account").read_bytes()
+        (self.root / "kill-before-account-commit").touch()
+        self.run_installer("rebind", "--user", "agent", code=-9)
+        self.assertEqual((self.bin / ".managed").read_text().splitlines()[0], "hydra-install-v3-prepared")
+        self.assertNotEqual(before, (self.bin / ".run-account").read_bytes())
+        self.assertEqual(self.state()["active"], [])
+        self.assertTrue((self.units / "multi-user.target.wants/pi-hydra.service").is_symlink())
+        self.assertTrue((self.units / "sockets.target.wants/pi-hydra-env.socket").is_symlink())
+        self.assertTrue((self.units / ".pi-hydra-rebind-closed").is_file())
+        for unit in ("pi-hydra.service", "pi-hydra-env.socket"):
+            subprocess.run([self.commands / "systemctl", "start", unit], check=True)
+            self.assertIn("gated start " + unit, self.state()["events"])
+        self.assertEqual(self.state()["active"], [])
+        self.assertIn("Interrupted account migration", self.run_installer("rollback", code=1))
+        self.config(kill_reload=True)
+        self.assertIn("migration journal was kept", self.run_installer("rebind", "--user", "agent", code=1))
+        self.assertTrue((self.units / ".pi-hydra-rebind-closed").exists())
+        self.config(events=[])
+        self.assertIn("Restored the old binding", self.run_installer("rebind", "--user", "agent", code=1))
+        self.assertLess(self.state()["events"].index("daemon-reload"), self.state()["events"].index("start pi-hydra-env.socket"))
+        self.assert_custom_deployment(old)
+        self.assertEqual(before, (self.bin / ".run-account").read_bytes())
+        self.assertEqual((self.bin / ".managed").read_text(), "hydra-install-v2\n")
+        self.assertEqual((self.home / "key").read_bytes(), b"k" * 32)
+
+    def test_rebind_recovery_after_commit_keeps_new_binding_and_work(self):
+        _, target_home = self.install_rebind_fixture()
+        self.config(fail_start="pi-hydra.service")
+        self.assertIn("new binding is committed", self.run_installer("rebind", "--user", "agent", code=1))
+        self.assertEqual((self.bin / ".managed").read_text().splitlines()[0], "hydra-install-v3-applied")
+        self.assertEqual(self.state()["active"], ["pi-hydra-env.socket"])
+        self.config(events=[], channels=True)
+        self.run_installer("rebind", "--user", "agent")
+        self.assert_rebound(target_home)
+        self.assertTrue(self.state()["channels"])
+        self.assertFalse(any(e.startswith("stop ") for e in self.state()["events"]))
+
+    def test_rebind_recovers_commit_rename_without_opening_mixed_units(self):
+        self.immutable_local()
+        _, target_home = self.install_rebind_fixture()
+        old = os.readlink(self.bin / "current")
+        (self.root / "kill-before-account-sync").touch()
+        self.run_installer("rebind", "--user", "agent", code=-9)
+        self.assertEqual((self.bin / ".managed").read_text().splitlines()[0], "hydra-install-v3-applied")
+        self.assertTrue((self.units / ".pi-hydra-rebind-closed").exists())
+        fragment = self.units / "pi-hydra-env@.service"
+        new_unit = fragment.read_bytes()
+        fragment.write_bytes((self.bin / old / fragment.name).read_bytes())
+        self.assertIn("committed", self.run_installer("rebind", "--user", "agent", code=1))
+        self.assertTrue((self.units / ".pi-hydra-rebind-closed").exists())
+        self.assertEqual(self.state()["active"], [])
+        fragment.write_bytes(new_unit)
+        # The inactive units may be collected after commitment. Recovery
+        # should use the verified installed fragments and reload them.
+        self.config(missing_loaded_gate=True)
+        self.run_installer("rebind", "--user", "agent")
+        self.assert_rebound(target_home)
+
+    def test_rebind_recovers_interrupted_epoch_without_staging(self):
+        self.install_rebind_fixture()
+        original = sorted(p.name for p in self.bin.iterdir())
+        old = os.readlink(self.bin / "current")
+        (self.root / "kill-before-prepare-sync").touch()
+        self.run_installer("rebind", "--user", "agent", code=-9)
+        self.assertEqual((self.bin / ".managed").read_text().splitlines()[0], "hydra-install-v3-prepared")
+        self.assertEqual(sorted(p.name for p in self.bin.iterdir()), original)
+        self.assertFalse((self.units / ".pi-hydra-rebind-closed").exists())
+        self.assertIn("Restored the old binding", self.run_installer("rebind", "--user", "agent", code=1))
+        self.assertEqual((self.bin / ".managed").read_text(), "hydra-install-v2\n")
+        self.assert_custom_deployment(old)
+
+    def test_rebind_refuses_global_condition_override_without_mutating(self):
+        self.install_rebind_fixture()
+        before = (self.bin / ".managed").read_bytes()
+        self.config(events=[])
+        dropins = self.root / "vendor" / "socket.d"
+        dropins.mkdir()
+        (dropins / "20-local.conf").write_text("[Unit]\nConditionPathExists=\n")
+        self.assertIn("can override", self.run_installer("rebind", "--user", "agent", code=1))
+        (dropins / "20-local.conf").unlink()
+        self.config(missing_loaded_gate=True)
+        self.assertIn("do not have the account migration gate", self.run_installer("rebind", "--user", "agent", code=1))
+        self.assertEqual((self.bin / ".managed").read_bytes(), before)
+        self.assertEqual(self.state()["events"], [])
+
     def test_custom_preflight_refuses_invalid_or_ambiguous_account(self):
         for name in ("", "-o", "a b", "a%b", "a\nUser=root", "User", "a" * 33):
             with self.subTest(name=name):
@@ -715,7 +937,13 @@ exec "$@"
                 result = subprocess.run(["/bin/sh", wrapper, *ids], input=token, text=True, capture_output=True)
                 self.assertEqual(result.returncode, code, result.stderr)
                 self.assertEqual(result.stdout, "")
-        wrapper.write_text(wrapper.read_text().replace("$(PATH=/usr/bin:/bin id -u)", "0"))
+        original = wrapper.read_text()
+        gate = self.units / ".pi-hydra-rebind-closed"
+        gate.touch()
+        wrapper.write_text(original.replace("/etc/systemd/system/.pi-hydra-rebind-closed", shlex.quote(str(gate))))
+        result = subprocess.run(["/bin/sh", wrapper, *args], input=token, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        wrapper.write_text(original.replace("$(PATH=/usr/bin:/bin id -u)", "0"))
         result = subprocess.run(["/bin/sh", wrapper], input=token, text=True, capture_output=True)
         self.assertEqual(result.returncode, 1, result.stderr)
 
