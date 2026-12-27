@@ -179,7 +179,7 @@
     },
     "plugins/portainer": {
       "name": "@rcarmo/pi-roam-plugin-portainer",
-      "version": "0.2.10",
+      "version": "0.3.0",
       "devDependencies": {
         "@earendil-works/pi-roam": "^1.11.0",
       },
