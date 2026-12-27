@@ -33,7 +33,7 @@ sock = 'pi-hydra-env.socket'
 units = root / 'systemd'
 home = root / 'var' / 'pi-hydra-link'
 work = root / 'var' / 'pi-hydra'
-bin = root / 'lib' / 'pi-hydra'
+bin = root / 'usr/local/lib/pi-hydra'
 
 def save(event):
     d['events'].append(event)
@@ -109,6 +109,8 @@ elif op == 'stat':
         if 'uid' in i and str(file) == i['home']:
             u = i['uid']
             g = i['gid']
+    if str(file) in d.get('foreign_paths', []):
+        u = os.geteuid() + 1
     values = {'%u': str(u), '%g': str(g), '%a': format(stat.S_IMODE(s.st_mode), 'o'),
               '%h': str(s.st_nlink), '%s': str(s.st_size)}
     print(' '.join(values[x] for x in args[1].split()))
@@ -184,7 +186,7 @@ class Installer(unittest.TestCase):
         self.root = Path(self.tmp.name)
         self.commands = self.root / "commands"
         self.bundle = self.root / "bundle"
-        self.bin = self.root / "lib/pi-hydra"
+        self.bin = self.root / "usr/local/lib/pi-hydra"
         self.home = self.root / "var/pi-hydra-link"
         self.work = self.root / "var/pi-hydra"
         self.units = self.root / "systemd"
@@ -211,6 +213,7 @@ exec "$@"
             "PATH=/usr/sbin:/usr/bin:/sbin:/bin": f"PATH={shlex.quote(str(self.commands))}:/usr/bin:/bin",
             "root_uid=0": f"root_uid={os.geteuid()}",
             "bindir=/usr/local/lib": f"bindir={shlex.quote(str(self.bin.parent))}",
+            "mutable_local=/var/usrlocal": f"mutable_local={shlex.quote(str(self.root / 'var/usrlocal'))}",
             "unitdir=/etc/systemd/system": f"unitdir={shlex.quote(str(self.units))}",
             "vardir=/var/lib": f"vardir={shlex.quote(str(self.home.parent))}",
             "rundir=/run": f"rundir={shlex.quote(str(self.root / 'run'))}",
@@ -265,7 +268,13 @@ exec "$@"
     def assert_deployment(self, release):
         self.assertEqual(os.readlink(self.bin / "current"), release)
         for unit in ("pi-hydra.service", "pi-hydra-env.socket", "pi-hydra-env@.service"):
-            self.assertEqual((self.units / unit).resolve(), self.bin / release / unit)
+            fragment = self.units / unit
+            if self.bin == self.bin.resolve():
+                self.assertEqual(fragment.resolve(), (self.bin / release / unit).resolve())
+            else:
+                self.assertFalse(fragment.is_symlink())
+                self.assertEqual(stat.S_IMODE(fragment.stat().st_mode), 0o644)
+                self.assertEqual(fragment.read_bytes(), (self.bin / release / unit).read_bytes())
         self.assertEqual(os.readlink(self.units / "multi-user.target.wants/pi-hydra.service"),
                          str(self.units / "pi-hydra.service"))
         self.assertEqual(os.readlink(self.units / "sockets.target.wants/pi-hydra-env.socket"),
@@ -382,6 +391,90 @@ exec "$@"
         self.assertFalse(any(line.startswith(("Environment=HOME=", "Environment=SHELL=")) for line in unit))
         self.assertEqual((self.units / "pi-hydra.service").read_bytes(), (SOURCES / "pi-hydra.service").read_bytes())
         self.assertEqual((self.units / "pi-hydra-env.socket").read_bytes(), (SOURCES / "pi-hydra-env.socket").read_bytes())
+
+    def immutable_local(self):
+        alias = self.bin.parent.parent
+        self.bin.parent.rmdir()
+        alias.rmdir()
+        target = self.root / "var/usrlocal"
+        (target / "lib").mkdir(parents=True, mode=0o755)
+        alias.symlink_to("../var/usrlocal")
+        return alias, target
+
+    def test_immutable_install_upgrade_rollback_and_uninstall(self):
+        alias, target = self.immutable_local()
+        external, accounts = self.existing_account()
+        self.config(accounts=accounts)
+        self.run_installer("--user", "work-user")
+        first = os.readlink(self.bin / "current")
+        self.assert_custom_deployment(first)
+        self.assertEqual(self.bin.resolve(), target / "lib/pi-hydra")
+        # The unit definitions must still be readable when /var has not mounted.
+        hidden = target.with_name("unmounted")
+        target.rename(hidden)
+        try:
+            self.assertFalse(self.bin.exists())
+            self.assertIn("RequiresMountsFor=/var ", (self.units / "pi-hydra.service").read_text())
+            self.assertIn("RequiresMountsFor=/var ", (self.units / "pi-hydra-env@.service").read_text())
+            self.assertTrue((self.units / "sockets.target.wants/pi-hydra-env.socket").is_file())
+            self.assertTrue((self.units / "multi-user.target.wants/pi-hydra.service").is_file())
+        finally:
+            hidden.rename(target)
+        self.assertEqual(os.readlink(alias), "../var/usrlocal")
+        # A manager can report FragmentPath under the resolved tree. Also exercise the absolute link spelling.
+        alias.unlink()
+        alias.symlink_to(target)
+        self.fake_binary("pi-roam-hydra", "0.1.1")
+        env_unit = self.bundle / "pi-hydra-env@.service"
+        fresh = "# fixture upgrade"
+        env_unit.write_text(env_unit.read_text() + fresh + "\n")
+        self.config(fail_start="pi-hydra.service")
+        failure = self.run_installer("upgrade", code=1)
+        self.assertNotIn("recovery incomplete", failure, failure)
+        self.assert_custom_deployment(first)
+        self.assertNotIn(fresh, (self.units / env_unit.name).read_text())
+        self.run_installer("upgrade")
+        self.assert_custom_deployment(os.readlink(self.bin / "current"))
+        self.assertIn(fresh, (self.units / env_unit.name).read_text())
+        self.run_installer("rollback")
+        self.assert_custom_deployment(first)
+        self.assertNotIn(fresh, (self.units / env_unit.name).read_text())
+        self.run_installer("uninstall")
+        self.assertFalse((self.bin / "current").exists())
+        self.assertEqual((self.home / "key").read_bytes(), b"k" * 32)
+        self.assertEqual((external / "keep").read_bytes(), b"not managed by Hydra\n")
+
+    def test_immutable_path_refuses_other_redirects_or_unsafe_owners_and_modes(self):
+        alias, target = self.immutable_local()
+        self.config(foreign_paths=[str(alias)])
+        self.assertIn("Unsafe or missing system directory", self.run_installer(code=1))
+        self.no_mutation()
+        self.config(foreign_paths=[])
+        target.chmod(0o777)
+        self.assertIn("Unsafe or missing system directory", self.run_installer(code=1))
+        self.no_mutation()
+        target.chmod(0o755)
+        alias.unlink()
+        indirect = target.with_name("indirect")
+        indirect.symlink_to(target)
+        alias.symlink_to("../var/indirect")
+        self.assertEqual(alias.resolve(), target)
+        self.assertIn("Unsafe or missing system directory", self.run_installer(code=1))
+        self.no_mutation()
+        alias.unlink()
+        # readlink through command substitution without a sentinel would lose the newline.
+        target.with_name("usrlocal\n").symlink_to(target)
+        alias.symlink_to("../var/usrlocal\n")
+        self.assertEqual(alias.resolve(), target)
+        self.assertIn("Unsafe or missing system directory", self.run_installer(code=1))
+        self.no_mutation()
+        alias.unlink()
+        alias.symlink_to(target)
+        library = target / "lib"
+        library.rmdir()
+        library.symlink_to(self.root / "vendor")
+        self.assertIn("Unsafe or missing system directory", self.run_installer(code=1))
+        self.no_mutation()
 
     def test_existing_account_rerun_upgrade_rollback_and_uninstall(self):
         external, accounts = self.existing_account()
