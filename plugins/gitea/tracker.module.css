@@ -86,8 +86,8 @@
 .work td {
 	padding: 2px 0;
 }
-.work td:nth-child(2) {
-	width: 3.2em;
+.work .inspectSlot {
+	width: 5.2em;
 	text-align: end;
 }
 .work .age {
@@ -106,7 +106,7 @@
 		pointer-events: none;
 	}
 }
-.work a {
+.itemCell > a {
 	display: grid;
 	grid-template-columns: 7em minmax(0, 1fr);
 	align-items: baseline;
@@ -116,6 +116,9 @@
 .work time,
 .view small {
 	font-size: 0.875rem;
+}
+.itemMeta {
+	display: block;
 }
 .title {
 	overflow: hidden;
@@ -160,9 +163,12 @@
 	.group {
 		padding: var(--gap);
 	}
-	.work a {
+	.itemCell > a {
 		grid-template-columns: minmax(0, 1fr);
 		gap: 0;
+	}
+	.itemMeta {
+		display: block;
 	}
 	.title {
 		white-space: normal;
@@ -217,4 +223,104 @@
 .summary dd {
 	margin: 0;
 	white-space: pre-wrap;
+}
+
+.activityList h3,
+.detailSection h4 {
+	margin: 0;
+	font-size: inherit;
+	font-weight: 600;
+}
+.activityList ul,
+.detailList {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+.activityRow,
+.file {
+	display: flex;
+	align-items: baseline;
+	gap: var(--gap);
+}
+.activityRow > :first-child,
+.file > code {
+	min-inline-size: 0;
+	flex: 1;
+}
+.activityRow time {
+	white-space: nowrap;
+	font-size: 0.875rem;
+}
+.activityList code,
+.refs code {
+	color: var(--semantic-color-text-secondary);
+}
+.inspector {
+	display: grid;
+	gap: var(--gap);
+	min-inline-size: 0;
+	padding: var(--gap);
+	border-inline-start: var(--rule);
+	margin-block-end: var(--gap);
+}
+.detailSection {
+	min-inline-size: 0;
+}
+.detailList li + li {
+	margin-block-start: calc(var(--gap) * 0.5);
+}
+.prose {
+	margin: 0;
+	white-space: pre-wrap;
+	unicode-bidi: plaintext;
+}
+.refs {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	gap: 0 var(--gap);
+	margin: 0;
+}
+.refs dt {
+	color: var(--semantic-color-text-secondary);
+}
+.refs dd {
+	margin: 0;
+}
+.fileMeta,
+.fileTotals {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: calc(var(--gap) * 0.65);
+}
+.diff {
+	min-width: 0;
+}
+.fileTotals {
+	justify-content: flex-start;
+}
+.diffCode {
+	border: var(--rule);
+	margin: 0;
+	padding: var(--gap);
+	max-block-size: 24rem;
+	max-inline-size: 100%;
+	overflow: auto;
+	white-space: pre;
+	overflow-wrap: normal;
+	scrollbar-gutter: stable;
+}
+.diffCode pre {
+	margin: 0;
+}
+.diffCode:focus-visible {
+	outline: 2px solid var(--semantic-color-border-focus, currentColor);
+	outline-offset: -2px;
+}
+@container (width < 31rem) {
+	.activityRow,
+	.file {
+		flex-wrap: wrap;
+	}
 }

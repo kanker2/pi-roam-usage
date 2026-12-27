@@ -6,11 +6,25 @@ import { X509Certificate } from "node:crypto";
 import { request as httpsRequest } from "node:https";
 import { Readable } from "node:stream";
 import { checkServerIdentity, connect as tlsConnect } from "node:tls";
+import {
+	ACTIVITY_LIMIT,
+	type Commits,
+	DAY,
+	DETAIL_LIMIT,
+	DIFF_BYTES,
+	DIFF_LINES,
+	type DiffTarget,
+	type Item,
+	type ItemDetails,
+	type Releases,
+} from "./contract.ts";
 
 export type Repository = { name: string; public: boolean; description: string; website: string };
 export type Collected = {
 	repo: Repository;
-	items: { number: number; pr: boolean; title: string; updated: number; created: number }[];
+	items: Item[];
+	commits?: Commits;
+	releases?: Releases;
 	stars: number | null;
 	partial: boolean;
 };
@@ -46,7 +60,6 @@ export class ApiError extends Error {
 	}
 }
 
-const DAY = 86_400_000;
 const RECENT = 30 * DAY;
 const DISCOVERY_PAGES = 100;
 const ITEM_PAGES = 20;
@@ -191,6 +204,46 @@ function issueKind(row: Record<string, unknown>): boolean {
 	return true;
 }
 
+function rowState(row: Record<string, unknown>, pr: boolean): Item["state"] {
+	const meta = pr ? object(row.pull_request) : undefined;
+	if (meta?.merged === true) return "merged";
+	if (row.state === "closed") return "closed";
+	if (row.state === "open") return meta?.draft === true ? "draft" : "open";
+	return undefined;
+}
+
+function clip(value: string, limit: number): string {
+	return value.length > limit ? `${value.slice(0, limit - 1).toWellFormed()}…` : value;
+}
+
+function login(user: unknown): string | undefined {
+	const value = (user as { login?: unknown } | null)?.login;
+	return typeof value === "string" && /^[a-z\d][a-z\d._-]{0,99}$/i.test(value) ? value : undefined;
+}
+
+function gitSha(value: unknown): string | undefined {
+	return typeof value === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value) ? value : undefined;
+}
+
+function gitRef(value: unknown): string | undefined {
+	return typeof value === "string" && value.length > 0 && value.length <= 1024 && !/[\s\p{Cc}]/u.test(value)
+		? value
+		: undefined;
+}
+
+function briefGitRef(value: unknown) {
+	if (value == null) return undefined;
+	const row = object(value);
+	const repo = row.repo == null ? undefined : fullName(object(row.repo).full_name);
+	const ref = gitRef(row.ref);
+	const sha = gitSha(row.sha);
+	return repo || ref || sha ? { repo, ref, sha } : undefined;
+}
+
+function positiveTotal(total: number | undefined, shown: number): number | undefined {
+	return total !== undefined && total >= shown ? total : undefined;
+}
+
 function issueRepository(row: Record<string, unknown>, expected: string): void {
 	if (!sameName(fullName(object(row.repository).full_name), expected)) throw new ApiError("invalid");
 }
@@ -220,7 +273,7 @@ function httpError(status: number): ApiError {
 	return new ApiError("failed");
 }
 
-async function json(response: Response): Promise<unknown> {
+async function readText(response: Response, max: number): Promise<string> {
 	const reader = response.body?.getReader();
 	if (!reader) throw new ApiError("invalid");
 	const chunks: Uint8Array[] = [];
@@ -230,11 +283,11 @@ async function json(response: Response): Promise<unknown> {
 			const { done, value } = await reader.read();
 			if (done) break;
 			size += value.byteLength;
-			if (size > MAX_BODY) throw new ApiError("invalid");
+			if (size > max) throw new ApiError("invalid");
 			chunks.push(value);
 		}
 		try {
-			return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)));
+			return new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
 		} catch {
 			throw new ApiError("invalid");
 		}
@@ -392,6 +445,7 @@ export class GiteaApi {
 		signal?: AbortSignal,
 		auth = true,
 		write?: Request,
+		diff = false,
 	): Promise<{ data: unknown; total?: number }> {
 		const url = new URL(`${PREFIX}${path}`, this.#origin);
 		if (url.origin !== this.#origin || url.pathname + url.search !== PREFIX + path) throw new ApiError("invalid");
@@ -408,7 +462,7 @@ export class GiteaApi {
 				credentials: "omit",
 				cache: "no-store",
 				headers: {
-					Accept: "application/json",
+					Accept: diff ? "text/plain" : "application/json",
 					...(auth && { Authorization: `token ${this.#token}` }),
 					...(write && { "Content-Type": "application/json" }),
 				},
@@ -429,7 +483,14 @@ export class GiteaApi {
 			}
 			if (limited) throw new ApiError("rate", this.#retry[bucket]);
 			if (status !== (write?.status ?? 200) && !(write?.status === 202 && status === 201)) throw httpError(status);
-			return { data: await json(response), total: headerNumber(headers.get("x-total-count")) };
+			const body = await readText(response, diff ? DIFF_BYTES : MAX_BODY);
+			if (diff && body && !/^text\/(?:plain|x-diff)(?:;|$)/i.test(headers.get("content-type") ?? ""))
+				throw new ApiError("invalid");
+			try {
+				return { data: diff ? body : JSON.parse(body), total: headerNumber(headers.get("x-total-count")) };
+			} catch {
+				throw new ApiError("invalid");
+			}
 		} catch (error) {
 			if (error instanceof ApiError) throw error;
 			throw new ApiError("failed");
@@ -509,6 +570,59 @@ export class GiteaApi {
 		return row.private === false && row.internal === false;
 	}
 
+	// Optional sections cannot erase known issue history. The transport still records
+	// authenticated rate limits and prevents subsequent requests on this client.
+	async #optional<T>(run: () => Promise<T>, signal?: AbortSignal): Promise<T | undefined> {
+		try {
+			return await run();
+		} catch {
+			if (signal?.aborted) throw new ApiError("failed");
+			return undefined;
+		}
+	}
+
+	async #commits(path: string, branch: string, now: number, signal?: AbortSignal): Promise<Commits> {
+		const query = new URLSearchParams({
+			sha: branch,
+			page: "1",
+			limit: String(ACTIVITY_LIMIT),
+			stat: "false",
+			files: "false",
+			verification: "false",
+		});
+		const { data } = await this.#send(`${path}/commits?${query}`, signal);
+		if (!Array.isArray(data) || data.length > ACTIVITY_LIMIT) throw new ApiError("invalid");
+		const rows = new Map<string, Commits["rows"][number]>();
+		for (const raw of data) {
+			const row = object(raw);
+			const sha = gitSha(row.sha);
+			if (!sha) throw new ApiError("invalid");
+			const commit = object(row.commit);
+			const at = timestamp(object(commit.committer).date);
+			if (at < now - DAY || at > now) continue;
+			const title = text(commit.message, MAX_BODY).split(/\r?\n/, 1)[0].trim();
+			rows.set(sha, { sha, author: login(row.author), title: clip(this.#project(title), 280), at });
+		}
+		return this.#project({ branch, rows: [...rows.values()].sort((a, b) => b.at - a.at) });
+	}
+
+	async #releases(path: string, now: number, signal?: AbortSignal): Promise<Releases> {
+		const { data } = await this.#send(`${path}/releases?draft=false&page=1&limit=${ACTIVITY_LIMIT}`, signal);
+		if (!Array.isArray(data) || data.length > ACTIVITY_LIMIT) throw new ApiError("invalid");
+		const rows = new Map<number, Releases[number]>();
+		for (const raw of data) {
+			const row = object(raw);
+			if (row.draft !== false || row.published_at == null) continue;
+			const at = timestamp(row.published_at);
+			if (at < now - DAY || at > now) continue;
+			const id = itemNumber(row.id);
+			const tag = text(row.tag_name, 1024);
+			const title = text(row.name ?? "", 4096);
+			rows.set(id, { id, tag: clip(this.#project(tag), 280), title: clip(this.#project(title), 280), at });
+		}
+		return [...rows.values()].sort((a, b) => b.at - a.at);
+	}
+
 	async collect(name: string, now: number, signal?: AbortSignal): Promise<Collected> {
 		const path = `/repos/${fullName(name)}`;
 		if (!Number.isSafeInteger(now) || now < RECENT || now > 253_402_300_799_999) throw new ApiError("invalid");
@@ -539,7 +653,17 @@ export class GiteaApi {
 						updated <= now &&
 						(!items.has(number) || updated > (items.get(number)?.updated ?? 0))
 					) {
-						items.set(number, { number, pr, title, created, updated });
+						const state = rowState(item, pr);
+						const comments = nonNegative(item.comments);
+						items.set(number, {
+							number,
+							pr,
+							title,
+							created,
+							updated,
+							...(state && { state }),
+							...(comments !== undefined && { comments }),
+						});
 					}
 					return number;
 				},
@@ -554,6 +678,13 @@ export class GiteaApi {
 				// A failed anonymous check does not discard authenticated data.
 			}
 		}
+		const branch = gitRef(row.default_branch);
+		const commits =
+			row.empty !== true && row.has_code !== false && branch
+				? await this.#optional(() => this.#commits(path, branch, now, signal), signal)
+				: undefined;
+		const releases =
+			row.has_releases === true ? await this.#optional(() => this.#releases(path, now, signal), signal) : undefined;
 		const checked = this.#project({
 			repo,
 			items: [...items.values()].sort((a, b) => b.updated - a.updated || b.number - a.number),
@@ -563,10 +694,130 @@ export class GiteaApi {
 		// Check complete fields for credential echoes before shortening the cached display text.
 		return {
 			...checked,
-			items: checked.items.map((item) =>
-				item.title.length > 280 ? { ...item, title: `${item.title.slice(0, 279).toWellFormed()}…` } : item,
-			),
+			items: checked.items.map((item) => ({ ...item, title: clip(item.title, 280) })),
+			...(commits && { commits }),
+			...(releases && { releases }),
 		};
+	}
+
+	async details(name: string, number: number, pr: boolean, signal?: AbortSignal): Promise<ItemDetails> {
+		const repo = `/repos/${fullName(name)}`;
+		const issue = `${repo}/issues/${itemNumber(number)}`;
+		const { data } = await this.#send(issue, signal);
+		const row = object(data);
+		issueRepository(row, name);
+		if (itemNumber(row.number) !== number || issueKind(row) !== pr) throw new ApiError("invalid");
+		const description = clip(this.#project(text(row.body ?? "", MAX_BODY)), 4000);
+		const comments = await this.#optional(async () => {
+			// The conversation endpoint has no page parameter on Gitea 1.22/1.25.
+			// Transport still caps the response; only the newest bounded excerpt goes to the pane.
+			const { data: result, total } = await this.#send(`${issue}/comments`, signal);
+			if (!Array.isArray(result)) throw new ApiError("invalid");
+			const entries = result
+				.map((raw) => {
+					const comment = object(raw);
+					return { comment, id: itemNumber(comment.id), at: timestamp(comment.created_at) };
+				})
+				.sort((a, b) => b.at - a.at || b.id - a.id);
+			const rows = entries.slice(0, DETAIL_LIMIT).map(({ comment, id, at }) => ({
+				id,
+				at,
+				author: login(comment.user),
+				body: clip(this.#project(text(comment.body ?? "", MAX_BODY)), 1200),
+			}));
+			return this.#project({ rows, total: positiveTotal(total, entries.length) ?? entries.length });
+		}, signal);
+		const pullPath = `${repo}/pulls/${number}`;
+		const pull = pr
+			? await this.#optional(async () => {
+					const { data } = await this.#send(pullPath, signal);
+					const row = object(data);
+					const base = briefGitRef(row.base);
+					if (itemNumber(row.number) !== number || (base?.repo && !sameName(base.repo, name)))
+						throw new ApiError("invalid");
+					return this.#project({
+						base,
+						head: briefGitRef(row.head),
+						mergeBase: gitSha(row.merge_base),
+						files: nonNegative(row.changed_files),
+						additions: nonNegative(row.additions),
+						deletions: nonNegative(row.deletions),
+					});
+				}, signal)
+			: undefined;
+		const page = `?page=1&limit=${DETAIL_LIMIT}`;
+		const reviews = pr
+			? await this.#optional(async () => {
+					const { data: result, total } = await this.#send(`${pullPath}/reviews${page}`, signal);
+					if (!Array.isArray(result) || result.length > DETAIL_LIMIT) throw new ApiError("invalid");
+					const rows = result.map((raw) => {
+						const review = object(raw);
+						const at =
+							typeof review.submitted_at === "string" && !review.submitted_at.startsWith("0001-")
+								? timestamp(review.submitted_at)
+								: undefined;
+						return {
+							id: itemNumber(review.id),
+							author: login(review.user),
+							state: text(review.state, 40),
+							at,
+							comments: nonNegative(review.comments_count),
+							dismissed: review.dismissed === true,
+						};
+					});
+					return this.#project({ rows, total: positiveTotal(total, rows.length) });
+				}, signal)
+			: undefined;
+		const files = pr
+			? await this.#optional(async () => {
+					const { data: result, total } = await this.#send(`${pullPath}/files${page}`, signal);
+					if (!Array.isArray(result) || result.length > DETAIL_LIMIT) throw new ApiError("invalid");
+					const rows = result.map((raw) => {
+						const file = object(raw);
+						return {
+							name: clip(this.#project(text(file.filename, MAX_BODY)), 512),
+							status: typeof file.status === "string" ? this.#project(text(file.status, 40)) : undefined,
+							additions: nonNegative(file.additions),
+							deletions: nonNegative(file.deletions),
+						};
+					});
+					return { rows, total: positiveTotal(total, rows.length) };
+				}, signal)
+			: undefined;
+		return { description, comments, pull, reviews, files };
+	}
+
+	async diff(target: DiffTarget, signal?: AbortSignal): Promise<string> {
+		const repo = `/repos/${fullName(target.repo)}`;
+		let path: string;
+		if ("pull" in target) {
+			const number = itemNumber(target.pull);
+			const { data } = await this.#send(`${repo}/issues/${number}`, signal);
+			const row = object(data);
+			issueRepository(row, target.repo);
+			if (itemNumber(row.number) !== number || !issueKind(row)) throw new ApiError("invalid");
+			path = `${repo}/pulls/${number}.diff?binary=false`;
+		} else {
+			const sha = gitSha(target.commit);
+			if (!sha) throw new ApiError("invalid");
+			path = `${repo}/git/commits/${sha}.diff?binary=false`;
+		}
+		const { data } = await this.#send(path, signal, true, undefined, true);
+		let diff = this.#project(text(data, DIFF_BYTES));
+		// The commit route uses `git show` for a root commit. Drop the
+		// author/email and commit message preamble before returning its patch.
+		if ("commit" in target && diff.startsWith(`commit ${target.commit}\n`)) {
+			const start = diff.indexOf("\ndiff --git ");
+			diff = start === -1 ? "" : diff.slice(start + 1);
+		}
+		if (
+			diff &&
+			(!diff.startsWith("diff --git ") ||
+				/^GIT binary patch\r?$/m.test(diff) ||
+				diff.split("\n", DIFF_LINES + 2).length > DIFF_LINES + Number(diff.endsWith("\n")))
+		)
+			throw new ApiError("invalid");
+		return diff;
 	}
 
 	async publicItem(name: string, number: number, pr: boolean, signal?: AbortSignal): Promise<boolean> {

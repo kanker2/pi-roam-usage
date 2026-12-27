@@ -1,4 +1,5 @@
 // roam-test: server shared/test/scheme.node.ts
+// roam-test: server plugins/gitea/test/screenshot.node.ts
 import assert from "node:assert/strict";
 import { it, type TestContext } from "node:test";
 import { allow, constant, BACKGROUND_CONTEXT as context, PluginError } from "@earendil-works/pi-roam/v1";
@@ -8,15 +9,42 @@ import { CloseReady } from "../../../shared/pane-close/test/close-request.tsx";
 import { sidePaneId, TabNameReporters, tabArea } from "../../../shared/pane-close/test/tabs.tsx";
 import { sendStandIn } from "../../../shared/send-to-agent/test/stand-in.ts";
 import { fixturePage } from "../../../shared/test/component.ts";
-import { GiteaPaneClose, type Repo, type Snapshot, Tracker } from "../contract.ts";
+import {
+	DAY,
+	type DiffTarget,
+	GiteaPaneClose,
+	type ItemDetails,
+	type Repo,
+	type Selection,
+	type Snapshot,
+	Tracker,
+} from "../contract.ts";
 import { GiteaPane } from "../contract.web.ts";
 import { messages } from "../messages.ts";
 import web, { TrackerPane } from "../web.tsx";
+import { saveSnapshot } from "./screenshot.node.ts";
 
 const session = ids.session("gitea-tracker");
 const conversation = ids.conversation("2");
 const origin = "https://forge.example:3443";
 const url = `${origin}/team/public/pulls/7`;
+const sha = `fade012345${"a".repeat(30)}`;
+const patch =
+	"diff --git a/src/pane.ts b/src/pane.ts\n--- a/src/pane.ts\n+++ b/src/pane.ts\n@@ -1 +1 @@\n-old text\n+<script>Fixture only</script>\n";
+const fixtureDetail: ItemDetails = {
+	description: 'Private PR fixture <img src="https://outside.invalid/image.png">',
+	comments: { rows: [{ id: 1, author: "alex", at: Date.now(), body: "The new timer is easier to test." }], total: 1 },
+	pull: {
+		base: { ref: "main", sha },
+		head: { ref: "feature/activity" },
+		mergeBase: sha,
+		files: 3,
+		additions: 44,
+		deletions: 7,
+	},
+	reviews: { rows: [{ id: 1, author: "sam", state: "APPROVED", comments: 2, dismissed: false }], total: 1 },
+	files: { rows: [{ name: "src/pane.ts", status: "modified", additions: 34, deletions: 5 }], total: 3 },
+};
 const share = "Send to Agent: team/public · PR #7";
 
 async function mount(
@@ -27,6 +55,9 @@ async function mount(
 		check?: () => Promise<boolean>;
 		beforeWrite?: () => Promise<void>;
 		closeRequests?: boolean;
+		readDetails?: (args: Selection) => Promise<ItemDetails>;
+		readDiff?: (args: DiffTarget) => Promise<string>;
+		shot?: boolean;
 	} = {},
 ) {
 	const now = Date.now();
@@ -34,22 +65,60 @@ async function mount(
 		name: "team/public",
 		at: now,
 		active: now,
-		partial: true,
+		partial: !options.shot,
 		clipped: false,
 		public: true,
 		description: "Old description",
 		website: "https://website.example",
-		days: [],
-		items: [{ pr: true, title: "Do not share this title", number: 7, created: now, updated: now }],
+		days: options.shot
+			? Array.from({ length: 30 }, (_, i) => ({
+					day: Math.floor(now / DAY) * DAY - (29 - i) * DAY,
+					stars: i > 24 ? 9 : 8,
+					observed: true,
+					issues: i % 4,
+					pulls: i % 3,
+				}))
+			: [],
+		items: [
+			{
+				pr: true,
+				title: options.shot ? "Keep the activity pane responsive" : "Do not share this title",
+				number: 7,
+				created: now,
+				updated: now,
+				state: "merged",
+				comments: 4,
+			},
+		],
 	};
-	const rows = [
+	const rows: Repo[] = [
 		row,
-		{ ...row, name: "team/private", public: false },
+		{
+			...row,
+			name: "team/private",
+			public: false,
+			items: [
+				{
+					pr: true,
+					title: "Keep refresh state on resize",
+					number: 7,
+					created: now,
+					updated: now,
+					state: "draft",
+					comments: 0,
+				},
+			],
+			commits: {
+				branch: "main",
+				rows: [{ sha, author: "alex", title: "Bound refresh requests", at: now - 60_000 }],
+			},
+			releases: [{ id: 9, tag: "v0.4.0", title: "Refresh improvements", at: now - 3600_000 }],
+		},
 		{ ...row, name: "team/stale", at: now - 3_600_001 },
 		{ ...row, name: "../outside", public: true },
 	];
 	const snapshot: Snapshot = {
-		settings: { repos: rows.map((r) => r.name), enabled: true, start: 0, end: 0 },
+		settings: { repos: (options.shot ? rows.slice(0, 2) : rows).map((r) => r.name), enabled: true, start: 0, end: 0 },
 		origin,
 		binding: "initial-binding",
 		settingsRevision: 0,
@@ -59,7 +128,7 @@ async function mount(
 		last: now,
 		busy: false,
 		failed: [],
-		rows,
+		rows: options.shot ? rows.slice(0, 2) : rows,
 		rateUntil: 0,
 	};
 	const start =
@@ -68,6 +137,8 @@ async function mount(
 	const checks: unknown[] = [];
 	const connections: unknown[] = [];
 	const sends: unknown[] = [];
+	const reads: Selection[] = [];
+	const diffs: DiffTarget[] = [];
 	let change: ((value: Snapshot) => void) | undefined;
 	let attemptClose: (() => void) | undefined;
 	const id = sidePaneId(GiteaPane.part);
@@ -140,6 +211,31 @@ async function mount(
 										await options.beforeWrite?.();
 										return `${args.owner}/${args.name}`;
 									},
+									details: async (args) => {
+										reads.push(args);
+										return (
+											options.readDetails?.(args) ??
+											(options.shot
+												? {
+														...fixtureDetail,
+														description:
+															"Keep refresh controls responsive while repository data arrives.",
+													}
+												: fixtureDetail)
+										);
+									},
+									diff: async (args) => {
+										diffs.push(args);
+										return (
+											options.readDiff?.(args) ??
+											(options.shot
+												? patch.replace(
+														"-old text\n+<script>Fixture only</script>",
+														"-await refresh();\n+void refresh();",
+													)
+												: patch)
+										);
+									},
 									checkPublic: async (args) => {
 										checks.push(args);
 										return options.check ? options.check() : true;
@@ -173,12 +269,22 @@ async function mount(
 		checks,
 		sends,
 		connections,
+		reads,
+		diffs,
 		snapshot,
 		closed,
 		id,
 		attemptClose: () => attemptClose?.(),
 		replace: (value: Snapshot) => change?.(value),
 	};
+}
+
+async function openAction(page: Pick<Awaited<ReturnType<typeof mount>>, "screen" | "user">, name: string) {
+	const trigger = await page.screen.findByRole("button", { name: "Repository actions" });
+	await page.user.click(trigger);
+	await page.user.click(await page.screen.findByRole("menuitem", { name }));
+	await page.screen.findByRole("heading", { name });
+	return trigger;
 }
 
 it("uses a write-only token and validates the instance origin before connecting", async (test) => {
@@ -207,9 +313,17 @@ it("uses a write-only token and validates the instance origin before connecting"
 it("previews a private create, cancels and submits once while preserving a draft across theme changes", async (test) => {
 	const gate = Promise.withResolvers<void>();
 	const { screen, user, behavior, writes } = await mount(test, { beforeWrite: () => gate.promise });
-	const start = await screen.findByRole("button", { name: "Create repository" });
+	const start = await screen.findByRole("button", { name: "Repository actions" });
 	start.focus();
 	await user.keyboard("{Enter}");
+	await screen.findByRole("menuitem", { name: "Create repository" });
+	await user.keyboard("{Escape}");
+	await waitFor(() => assert.ok(document.activeElement === start));
+	await user.keyboard("{ArrowDown}");
+	await waitFor(() => assert.equal(document.activeElement?.textContent?.trim(), "Create repository"));
+	await user.keyboard("{Enter}");
+	const form = await screen.findByRole("heading", { name: "Create repository" });
+	await waitFor(() => assert.ok(document.activeElement === form));
 	const name = screen.getByLabelText<HTMLInputElement>("Repository name");
 	await user.type(name, "new");
 	await behavior.setViewport(PHONE, "dark");
@@ -291,7 +405,7 @@ it("prevents dispatch when the reviewed snapshot closes during a public visibili
 
 it("uses a tracked fork source and never submits a review for a replaced connection", async (test) => {
 	const { screen, user, writes, snapshot, replace } = await mount(test);
-	await user.click(await screen.findByRole("button", { name: "Fork repository" }));
+	await openAction({ screen, user }, "Fork repository");
 	const fields = screen.getByRole("combobox", { name: /^Source repository/ });
 	await user.click(fields);
 	await user.click(await screen.findByRole("option", { name: "team/private" }));
@@ -315,7 +429,7 @@ it("keeps the fixed edit destination and captured baseline on a refused write", 
 			});
 		},
 	});
-	await user.click(await screen.findByRole("button", { name: "Edit repository metadata" }));
+	await openAction({ screen, user }, "Edit repository metadata");
 	await user.click(screen.getByRole("combobox", { name: /^Repository/ }));
 	await user.click(await screen.findByRole("option", { name: "team/public" }));
 	const description = await screen.findByLabelText<HTMLTextAreaElement>("Description");
@@ -369,15 +483,14 @@ it("does not send if the live anonymous public-access check refuses", async (tes
 it("does not apply an agent close request to an active repository draft", async (test) => {
 	const { screen, user, attemptClose, closed, id, loaded } = await mount(test, { closeRequests: true });
 	await waitFor(() => assert.ok(document.querySelector("[data-close-ready]")));
-	const create = await screen.findByRole("button", { name: "Create repository" });
-	await user.click(create);
+	const create = await openAction({ screen, user }, "Create repository");
 	await user.type(screen.getByLabelText("Repository name"), "not-saved");
 	attemptClose();
 	await loaded();
 	assert.deepEqual(closed, []);
 	assert.equal(screen.getByLabelText<HTMLInputElement>("Repository name").value, "not-saved");
 	await user.click(screen.getByRole("button", { name: "Cancel" }));
-	assert.ok(document.activeElement === create);
+	await waitFor(() => assert.ok(document.activeElement === create));
 	attemptClose();
 	await waitFor(() => assert.deepEqual(closed, [[id]]));
 });
@@ -395,4 +508,107 @@ it("warns before replacing a connection and preserves the form when cancelled", 
 	assert.equal(originInput.value, "https://different.example");
 	assert.equal(token.value, "fixture-token");
 	assert.deepEqual(connections, []);
+});
+
+it("reads private details and native diff only on request, preserving focus in four live layout/scheme combinations", async (test) => {
+	const { screen, user, behavior, reads, diffs, sends, checks } = await mount(test);
+	const group = await screen.findByRole("region", { name: "team/private" });
+	const inside = within(group);
+	inside.getByText("Draft · 0 comments · New");
+	inside.getByText("Commits on main");
+	inside.getByText("Published releases");
+	screen.getByRole("button", { name: "Refresh now" });
+	screen.getByRole("button", { name: "Gitea Tracker preferences" });
+	assert.equal(reads.length, 0);
+	assert.equal(diffs.length, 0);
+	assert.ok(!inside.queryByRole("button", { name: /^Send to Agent:/ }));
+	const detailButton = inside.getByRole("button", { name: "Details: team/private · PR #7" });
+	detailButton.focus();
+	await user.keyboard("{Enter}");
+	const detail = await inside.findByRole("region", { name: "Details: team/private · PR #7" });
+	assert.equal(detailButton.getAttribute("aria-controls"), detail.id);
+	const panel = within(detail);
+	await panel.findByText(fixtureDetail.description);
+	panel.getByText("src/pane.ts");
+	panel.getByText("Modified");
+	panel.getByText("34 additions");
+	panel.getByText("alex", { exact: false });
+	panel.getByText("sam · Approved");
+	panel.getByText("feature/activity");
+	assert.ok(!detail.querySelector("img"));
+	assert.equal(diffs.length, 0);
+	const showDiff = panel.getByRole("button", { name: "View diff" });
+	await user.click(showDiff);
+	const code = await panel.findByRole("region", { name: "Unified diff text" });
+	assert.equal(code.textContent, patch);
+	assert.ok(!code.querySelector("script"));
+	code.focus();
+	for (const viewport of [DESKTOP, PHONE]) {
+		for (const scheme of ["dark", "light"] as const) {
+			await behavior.setViewport(viewport, scheme);
+			assert.equal(window.matchMedia(`(prefers-color-scheme: ${scheme})`).matches, true);
+			assert.equal(document.activeElement === code, true);
+			assert.ok(group.scrollWidth <= group.clientWidth + 1);
+			assert.ok(detail.scrollWidth <= detail.clientWidth + 1);
+			assert.equal(showDiff.getAttribute("aria-expanded"), "true");
+		}
+	}
+	assert.deepEqual(reads, [{ binding: "initial-binding", repo: "team/private", number: 7, pr: true }]);
+	assert.deepEqual(diffs, [{ binding: "initial-binding", repo: "team/private", pull: 7 }]);
+	assert.deepEqual(sends, []);
+	assert.deepEqual(checks, []);
+	const commit = inside.getByRole("button", { name: `Diff for commit ${sha.slice(0, 10)}` });
+	await user.click(commit);
+	await waitFor(() => assert.equal(detail.isConnected, false));
+	await inside.findByRole("region", { name: "Unified diff text" });
+	assert.deepEqual(diffs.at(-1), { binding: "initial-binding", repo: "team/private", commit: sha });
+});
+
+it("ignores late detail and diff results after changing items or losing repository access", async (test) => {
+	const first = Promise.withResolvers<ItemDetails>();
+	const diff = Promise.withResolvers<string>();
+	const { screen, user, snapshot, replace, loaded, reads, diffs } = await mount(test, {
+		readDetails: ({ repo }) => (repo === "team/public" ? first.promise : Promise.resolve(fixtureDetail)),
+		readDiff: () => diff.promise,
+	});
+	try {
+		await user.click(await screen.findByRole("button", { name: "Details: team/public · PR #7" }));
+		await screen.findByText("Reading item details…");
+		await waitFor(() => assert.equal(reads.length, 1));
+		await user.click(screen.getByRole("button", { name: "Details: team/private · PR #7" }));
+		first.resolve({ description: "Superseded item body" });
+		await screen.findByText(fixtureDetail.description);
+		assert.ok(!screen.queryByText("Superseded item body"));
+		await user.click(screen.getByRole("button", { name: "View diff" }));
+		await waitFor(() => assert.equal(diffs.length, 1));
+		replace({ ...snapshot, failed: ["team/private"] });
+		await waitFor(() => assert.ok(!screen.queryByRole("region", { name: "Details: team/private · PR #7" })));
+		diff.resolve(patch);
+		await loaded();
+		assert.ok(!screen.queryByRole("region", { name: "Unified diff text" }));
+	} finally {
+		first.resolve({ description: "Superseded item body" });
+		diff.resolve(patch);
+	}
+});
+
+it("renders the synthetic tracker screenshot with the new controls and real chart series", async (test) => {
+	const { screen, behavior, user } = await mount(test, { shot: true });
+	await screen.findByText("Published releases");
+	for (const viewport of [{ ...DESKTOP, width: 720, height: 730 }, PHONE]) {
+		for (const scheme of ["light", "dark"] as const) {
+			await behavior.setViewport(viewport, scheme);
+			await saveSnapshot("pane", viewport.width, scheme);
+		}
+	}
+	const row = within(screen.getByRole("region", { name: "team/public" }));
+	await user.click(row.getByRole("button", { name: "Details: team/public · PR #7" }));
+	await user.click(await row.findByRole("button", { name: "View diff" }));
+	await row.findByRole("region", { name: "Unified diff text" });
+	const wide = { ...DESKTOP, width: 720, height: 920 };
+	for (const scheme of ["light", "dark"] as const) {
+		await behavior.setViewport(wide, scheme);
+		window.scrollTo(0, 0);
+		await saveSnapshot("details", wide.width, scheme);
+	}
 });

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { it } from "node:test";
 import { BACKGROUND_CONTEXT as context, type KindName, until } from "@earendil-works/pi-roam/v1";
 import { OneThing } from "@earendil-works/pi-roam/v1/server";
-import { owner, testServer, within } from "@earendil-works/pi-roam/v1/testing";
+import { owner, person, testServer, within } from "@earendil-works/pi-roam/v1/testing";
 import { stagePlugin } from "../../../scripts/lib/stage-plugin.ts";
 import { Tracker } from "../contract.ts";
 
@@ -30,6 +30,9 @@ it("exercises the native tracker RPC, redacts the sealed token, and checks anony
 		number: 7,
 		title: "Issue fixture",
 		state: "open",
+		comments: 1,
+		body: "Fixture private body",
+		pull_request: { draft: true },
 		updated_at: stamp,
 		created_at: stamp,
 		repository: { full_name: "team/demo" },
@@ -49,6 +52,14 @@ it("exercises the native tracker RPC, redacts the sealed token, and checks anony
 		if (path === "/api/v1/repos/team/demo/issues")
 			return Promise.resolve(Response.json([issue], { headers: { "x-total-count": "1" } }));
 		if (path === "/api/v1/repos/team/demo/issues/7") return Promise.resolve(Response.json(issue));
+		if (path === "/api/v1/repos/team/demo/issues/7/comments") {
+			return Promise.resolve(Response.json([{ id: 1, body: "Fixture private comment", created_at: stamp }]));
+		}
+		if (path === "/api/v1/repos/team/demo/pulls/7.diff") {
+			return Promise.resolve(
+				new Response("diff --git a/a b/a\n--- a/a\n+++ b/a\n", { headers: { "content-type": "text/plain" } }),
+			);
+		}
 		return Promise.resolve(new Response(null, { status: 404 }));
 	});
 	await server.host.root(async (call) => {
@@ -71,19 +82,45 @@ it("exercises the native tracker RPC, redacts the sealed token, and checks anony
 		assert.equal(await tracker.refresh({}, call), true);
 		const state = await until(tracker.snapshot, (value) => value.rows.length === 1 && !value.busy, call);
 		assert.equal(state.rows[0]?.items[0]?.title, "Issue fixture");
-		assert.doesNotMatch(JSON.stringify(state), /fixture-not-a-real-token/);
+		assert.equal(state.rows[0]?.items[0]?.state, "draft");
+		assert.equal(state.rows[0]?.items[0]?.comments, 1);
+		assert.doesNotMatch(JSON.stringify(state), /fixture-not-a-real-token|Fixture private body/);
 		assert.doesNotMatch(
 			await readFile(join(server.dataDir, "gitea", "tracker.json"), "utf8"),
 			/fixture-not-a-real-token/,
 		);
 		assert.equal(
-			await tracker.checkPublic({ binding: state.binding, repo: "team/demo", number: 7, pr: false }, call),
+			await tracker.checkPublic({ binding: state.binding, repo: "team/demo", number: 7, pr: true }, call),
 			true,
 		);
 		assert.equal(requests.find(({ path }) => path.endsWith("/issues/7"))?.auth, null);
 		assert.ok(requests.filter(({ path }) => path === "/api/v1/user").every(({ auth }) => auth?.includes(token)));
+		const requestCount = requests.length;
+		await assert.rejects(tracker.details({ binding, repo: "other/demo", number: 7, pr: true }, call));
+		await assert.rejects(tracker.diff({ binding, repo: "team/demo", pull: 8 }, call));
+		assert.equal(requests.length, requestCount);
+		const details = await tracker.details({ binding, repo: "team/demo", number: 7, pr: true }, call);
+		assert.equal(details.description, "Fixture private body");
+		assert.equal(details.comments?.rows[0]?.body, "Fixture private comment");
+		assert.equal(
+			requests.some(({ path }) => path.endsWith(".diff")),
+			false,
+		);
+		assert.match(await tracker.diff({ binding, repo: "team/demo", pull: 7 }, call), /^diff --git/);
+		assert.ok(
+			requests.slice(requestCount).every(({ auth, method }) => auth === `token ${token}` && method === "GET"),
+		);
+		assert.doesNotMatch(
+			await readFile(join(server.dataDir, "gitea", "tracker.json"), "utf8"),
+			/Fixture private|diff --git/,
+		);
 		assert.equal(await tracker.disconnect({ binding }, call), true);
 		const disconnected = await until(tracker.snapshot, (value) => value.origin === "", call);
 		assert.deepEqual(disconnected.rows, []);
 	}, context);
+	const nonowner = await server.client(await person(server, { name: "Fixture viewer", in: [] }, context), context);
+	await assert.rejects(
+		nonowner.root((call) => call.get(Tracker, {}), context),
+		/owner/i,
+	);
 });

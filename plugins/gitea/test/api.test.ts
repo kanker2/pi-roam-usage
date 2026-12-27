@@ -519,3 +519,201 @@ test("shortens cached issue titles only after checking the full title for creden
 		(e: unknown) => error("invalid")(e) && !String(e).includes(token),
 	);
 });
+
+const sha = "1".repeat(40);
+const otherSha = "2".repeat(40);
+const recentStamp = new Date(now - 60_000).toISOString();
+const asDiff = (value: string) => new Response(value, { headers: { "content-type": "text/plain; charset=utf-8" } });
+
+test("projects issue and PR row state plus bounded default-branch commits and published releases", async () => {
+	const { api, requests } = fixture(
+		() => result(repo(undefined, { private: true, default_branch: "feature/2026+fix", has_releases: true })),
+		() =>
+			result(
+				[
+					{ ...issue(1, 0), state: "open", comments: 0 },
+					{ ...issue(2, 0, true), state: "closed", comments: 9, pull_request: { merged: true } },
+					{ ...issue(3, 0, true), state: "open", comments: 4, pull_request: { draft: true } },
+					{ ...issue(4, 0), state: "closed" },
+					{ ...issue(5, 0), state: "unknown", comments: -1 },
+				],
+				200,
+				5,
+			),
+		() =>
+			result([
+				{
+					sha,
+					commit: { committer: { date: recentStamp }, message: "Keep refresh stable\nfixture commit body" },
+					author: { login: "alex", email: "hidden@example.test" },
+					html_url: "https://elsewhere.test",
+				},
+				{ sha: otherSha, commit: { committer: { date: "2026-12-24T11:00:00Z" }, message: "Old" } },
+			]),
+		() =>
+			result([
+				{ id: 1, tag_name: "v1.0", name: "Stable", published_at: recentStamp, draft: false, body: "private notes" },
+				{ id: 2, tag_name: "draft", published_at: recentStamp, draft: true },
+				{ id: 3, tag_name: "v0.9", published_at: "2026-12-24T11:00:00Z", draft: false },
+			]),
+	);
+	const found = await api.collect("Team/Project", now);
+	assert.deepEqual(
+		found.items.map(({ number, state, comments }) => [number, state, comments]),
+		[
+			[5, undefined, undefined],
+			[4, "closed", undefined],
+			[3, "draft", 4],
+			[2, "merged", 9],
+			[1, "open", 0],
+		],
+	);
+	assert.deepEqual(found.commits, {
+		branch: "feature/2026+fix",
+		rows: [{ sha, author: "alex", title: "Keep refresh stable", at: Date.parse(recentStamp) }],
+	});
+	assert.deepEqual(found.releases, [{ id: 1, tag: "v1.0", title: "Stable", at: Date.parse(recentStamp) }]);
+	assert.equal(found.partial, false);
+	assert.deepEqual(Object.fromEntries(requests[2].url.searchParams), {
+		sha: "feature/2026+fix",
+		page: "1",
+		limit: "5",
+		stat: "false",
+		files: "false",
+		verification: "false",
+	});
+	assert.deepEqual(Object.fromEntries(requests[3].url.searchParams), { draft: "false", page: "1", limit: "5" });
+	assert.ok(requests.every(({ init }) => init.method === "GET"));
+});
+
+test("keeps issue history when optional activity is refused and honours the authenticated rate bucket", async () => {
+	const { api, requests } = fixture(
+		() => result(repo(undefined, { private: true, default_branch: "main", has_releases: true })),
+		() => result([issue(1, 0)], 200, 1),
+		() => new Response("synthetic rate limit", { status: 429, headers: { "retry-after": "60" } }),
+	);
+	const found = await api.collect("Team/Project", now);
+	assert.equal(found.items.length, 1);
+	assert.equal(found.partial, false);
+	assert.equal(found.commits, undefined);
+	assert.equal(found.releases, undefined);
+	assert.ok(api.rateUntil > Date.now());
+	assert.equal(requests.length, 3);
+});
+
+test("separates selected details, live metadata and bounded file/review projections from diff traffic", async () => {
+	const { api, requests } = fixture(
+		() => result({ ...issue(7, 0, true), body: "d".repeat(4500) }),
+		() =>
+			result(
+				Array.from({ length: 14 }, (_, i) => ({
+					id: i + 1,
+					created_at: recentStamp,
+					body: "c".repeat(1400),
+					user: { login: "alex" },
+				})),
+			),
+		() =>
+			result({
+				number: 7,
+				base: { ref: "main", sha, repo: repo() },
+				head: { ref: "fix", sha: otherSha },
+				merge_base: sha,
+				changed_files: 18,
+				additions: 20,
+				deletions: 1,
+			}),
+		() =>
+			result(
+				[
+					{
+						id: 1,
+						state: "APPROVED",
+						comments_count: 2,
+						submitted_at: recentStamp,
+						body: "not projected",
+						user: { login: "sam" },
+					},
+				],
+				200,
+				2,
+			),
+		() =>
+			result(
+				[{ filename: "src/pane.ts", status: "modified", additions: 20, deletions: 1, patch: "never returned" }],
+				200,
+				18,
+			),
+	);
+	const details = await api.details("team/project", 7, true);
+	assert.equal(details.description.length, 4000);
+	assert.equal(details.comments?.rows.length, 12);
+	assert.equal(details.comments?.rows[0]?.body.length, 1200);
+	assert.equal(details.comments?.rows[0]?.id, 14);
+	assert.equal(details.comments?.total, 14);
+	assert.equal(details.pull?.base?.repo, "Team/Project");
+	assert.equal(details.pull?.head?.sha, otherSha);
+	assert.equal(details.pull?.mergeBase, sha);
+	assert.deepEqual(details.files, {
+		rows: [{ name: "src/pane.ts", status: "modified", additions: 20, deletions: 1 }],
+		total: 18,
+	});
+	assert.equal(details.reviews?.rows[0]?.comments, 2);
+	assert.doesNotMatch(JSON.stringify(details), /never returned|not projected|https:/);
+	assert.deepEqual(
+		requests.map(({ url }) => url.pathname + url.search),
+		[
+			"/api/v1/repos/team/project/issues/7",
+			"/api/v1/repos/team/project/issues/7/comments",
+			"/api/v1/repos/team/project/pulls/7",
+			"/api/v1/repos/team/project/pulls/7/reviews?page=1&limit=12",
+			"/api/v1/repos/team/project/pulls/7/files?page=1&limit=12",
+		],
+	);
+	for (const { init } of requests) checkTransport(init, true);
+});
+
+test("reads only the requested issue or observed diff and refuses mismatches, echoed credentials and oversized payloads", async () => {
+	const patch = "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-old\n+hello\n";
+	const target = { binding: "fixture", repo: "Team/Project" };
+	const { api, requests } = fixture(
+		() => result({ ...issue(7, 0), body: "Issue body" }),
+		() => result([{ id: 1, created_at: recentStamp, body: token }]),
+		() => result(issue(7, 0)),
+		() => result({ ...issue(7, 0, true), repository: { full_name: "Other/Project" } }),
+		() => result(issue(7, 0, true)),
+		() => asDiff(patch),
+		() => asDiff(`${patch}+${token}`),
+		() => asDiff(`${patch}${"#".repeat(128 * 1024)}`),
+		() => asDiff(`${patch}${"+x\n".repeat(2100)}`),
+		() => new Response("<h1>not a diff</h1>", { headers: { "content-type": "text/html" } }),
+	);
+	const detail = await api.details("Team/Project", 7, false);
+	assert.equal(detail.description, "Issue body");
+	assert.equal(detail.comments, undefined);
+	assert.equal(detail.files, undefined);
+	await assert.rejects(() => api.diff({ ...target, pull: 7 }), error("invalid"));
+	await assert.rejects(() => api.details(target.repo, 7, true), error("invalid"));
+	assert.equal(await api.diff({ ...target, pull: 7 }), patch);
+	await assert.rejects(() => api.diff({ ...target, commit: sha }), error("invalid"));
+	await assert.rejects(() => api.diff({ ...target, commit: sha }), error("invalid"));
+	await assert.rejects(() => api.diff({ ...target, commit: sha }), error("invalid"));
+	await assert.rejects(() => api.diff({ ...target, commit: sha }), error("invalid"));
+	await assert.rejects(() => api.diff({ ...target, commit: "../../elsewhere" }), error("invalid"));
+	assert.deepEqual(
+		requests.slice(5).map(({ url }) => url.pathname + url.search),
+		[
+			"/api/v1/repos/Team/Project/pulls/7.diff?binary=false",
+			...Array.from({ length: 4 }, () => `/api/v1/repos/Team/Project/git/commits/${sha}.diff?binary=false`),
+		],
+	);
+	assert.equal(new Headers(requests[5]?.init.headers).get("accept"), "text/plain");
+});
+
+test("shows a root commit diff without the Git show identity or message preamble", async () => {
+	const patch = "diff --git a/a b/a\nnew file mode 100644\n";
+	const { api } = fixture(() =>
+		asDiff(`commit ${sha}\nAuthor: Fixture <hidden@example.test>\n\n    Root commit\n\n${patch}`),
+	);
+	assert.equal(await api.diff({ binding: "fixture", repo: "Team/Project", commit: sha }), patch);
+});
