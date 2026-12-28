@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.2.9] - 2026-12-28
+
+- Let the Pi server operator trust a private CA for one HTTPS origin. Gitea can renew its certificate without interrupting tracking or requiring owners to reconnect. The tracker still verifies the hostname and certificate chain.
+
 ## [0.2.8] - 2026-12-28
 
 - Show each branch once in a compact push table. Each push keeps its own actor, reported commit count and age.

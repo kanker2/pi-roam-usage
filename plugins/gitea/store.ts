@@ -3,7 +3,15 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { invalid, PluginError } from "@earendil-works/pi-roam/v1";
 import type { Sealed } from "@earendil-works/pi-roam/v1/server/secrets";
-import { ApiError, type Collected, GiteaApi, inspectCertificate, normalizeOrigin, type Write } from "./api.ts";
+import {
+	ApiError,
+	type Collected,
+	GiteaApi,
+	inspectCertificate,
+	normalizeOrigin,
+	type Trust,
+	type Write,
+} from "./api.ts";
 import {
 	DAY,
 	type Daily,
@@ -17,6 +25,7 @@ import {
 } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { giteaPlugin } from "./plugin.ts";
+import { operatorCa } from "./trust.ts";
 
 export type Vault = { seal(value: Uint8Array): Promise<Sealed>; unseal(value: Sealed): Promise<Uint8Array> };
 type Connection = { origin: string; account: string; binding: string; sealed: Sealed; ca?: string };
@@ -114,6 +123,7 @@ export function rowFor(now: number, find: Collected, previous?: Repo): Repo {
 export class Store {
 	readonly listeners = new Set<(state: Snapshot) => void>();
 	readonly file: string;
+	readonly #trustFile: string;
 	#disk: Disk;
 	#busy = false;
 	#changing = false;
@@ -130,16 +140,17 @@ export class Store {
 	#active = new AbortController();
 	state: Snapshot;
 
-	readonly #client: (origin: string, token: string, ca?: string) => Client;
+	readonly #client: (origin: string, token: string, ca?: Trust) => Client;
 
 	constructor(
 		dir: string,
-		client: (origin: string, token: string, ca?: string) => Client = (o, t, ca) => new GiteaApi(o, t, undefined, ca),
+		client: (origin: string, token: string, ca?: Trust) => Client = (o, t, ca) => new GiteaApi(o, t, undefined, ca),
 		now = Date.now(),
 	) {
 		this.#client = client;
 		mkdirSync(dir, { recursive: true, mode: 0o700 });
 		this.file = join(dir, "tracker.json");
+		this.#trustFile = join(dir, "trust.json");
 		try {
 			this.#disk = JSON.parse(readFileSync(this.file, "utf8"));
 		} catch (error) {
@@ -219,8 +230,10 @@ export class Store {
 			const canonical = normalizeOrigin(origin);
 			if (!/^[!-~]{1,4096}$/.test(token)) throw new Error("Invalid token");
 			const check = signal ? AbortSignal.any([signal, this.#active.signal]) : this.#active.signal;
-			const certificate = allowInsecureTls ? (await inspectCertificate(canonical, check)).ca : undefined;
-			const client = this.#client(canonical, token, certificate);
+			const authority = operatorCa(this.#trustFile, canonical);
+			const certificate =
+				!authority && allowInsecureTls ? (await inspectCertificate(canonical, check)).ca : undefined;
+			const client = this.#client(canonical, token, authority ?? certificate);
 			const account = await client.account(check);
 			if ((this.#disk.connection?.binding ?? "") !== binding)
 				throw invalid("args", "The Gitea connection changed. Open the action again.");
@@ -263,6 +276,10 @@ export class Store {
 		return connection;
 	}
 
+	#connectedClient(connection: Connection, token: string) {
+		return this.#client(connection.origin, token, operatorCa(this.#trustFile, connection.origin) ?? connection.ca);
+	}
+
 	async #withApi<T>(connection: Connection, vault: Vault, run: (api: Client) => Promise<T>): Promise<T> {
 		const bytes = await vault.unseal(connection.sealed);
 		try {
@@ -275,7 +292,7 @@ export class Store {
 				typeof record.token !== "string"
 			)
 				throw new Error("Credential binding mismatch");
-			const api = this.#client(connection.origin, record.token, connection.ca);
+			const api = this.#connectedClient(connection, record.token);
 			try {
 				return await run(api);
 			} finally {
@@ -630,9 +647,7 @@ export class Store {
 			);
 		if (!allowed()) return false;
 		try {
-			return (
-				(await this.#client(connection.origin, "", connection.ca).publicItem(name, number, pr, signal)) && allowed()
-			);
+			return (await this.#connectedClient(connection, "").publicItem(name, number, pr, signal)) && allowed();
 		} catch {
 			return false;
 		}
