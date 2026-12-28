@@ -2,7 +2,7 @@
 
 Choose **+ → Gitea Tracker** in a session to see recent issues, pull requests, commits, branch pushes and releases from tracked repositories on a self-hosted Gitea instance. Pi owners can inspect changes, track repositories and review repository writes.
 
-[![Tracked repositories with issue and pull request status, daily charts including commits, recent commits, branch pushes, releases and the refresh toolbar.](https://rcarmo.github.io/pi-roam-plugins/assets/screenshots/gitea-pane.png)](https://rcarmo.github.io/pi-roam-plugins/assets/screenshots/gitea-pane.png)
+[![Tracked repositories with issue and pull request status, daily charts including commits, recent commits, grouped branch pushes, releases and the refresh toolbar.](https://rcarmo.github.io/pi-roam-plugins/assets/screenshots/gitea-pane.png)](https://rcarmo.github.io/pi-roam-plugins/assets/screenshots/gitea-pane.png)
 
 ## Connect and choose repositories
 
@@ -17,7 +17,7 @@ Pi owners share the connection, selection and refresh schedule. Confirming a rec
 
 The pane groups issues and pull requests updated in the past 24 hours by repository. Rows show state and comment count where Gitea supplies them. The 30-day charts show daily star samples, counts of issues and pull requests created on each UTC day, and commits from Gitea’s date-filtered default-branch history, grouped by commit time. Each refresh requests up to 10 pages of 50 commits from Gitea for the chart. Missing samples and incomplete reads appear as gaps.
 
-**Commits on** shows up to five entries from the first page of the default branch, using commit time. **Branch pushes** shows up to five recorded branch push events from Gitea's repository activity feed, using the event time. An older commit can appear in a new push. The feed can omit events because of Gitea's visibility settings. The tracker checks up to three pages of 20 events and marks an incomplete scan. It excludes tags, mirrors and the separate branch-creation entries. **Published releases** uses publication time and reads up to five entries from the first page. All three lists use the same rolling 24-hour window.
+**Commits on** shows up to five entries from the first page of the default branch, using commit time. **Branch pushes** shows up to five recorded branch push events from Gitea's repository activity feed, using the event time. The table shows each branch once and gives each push its own row, newest first within each branch. Gitea reports the commit count for each push; different pushes can include the same commits. An older commit can appear in a new push. The feed can omit events because of Gitea's visibility settings. The tracker checks up to three pages of 20 events and marks an incomplete scan. It excludes tags, mirrors and the separate branch-creation entries. **Published releases** uses publication time and reads up to five entries from the first page. All three feeds use the same rolling 24-hour window.
 
 The commit and push sections stay visible when a tracked repository has no recent entries. They distinguish an empty sample, a failed or unavailable read, and a retained sample marked stale. On upgrade from 0.2.0, the tracker refreshes all watched repositories once at the next allowed scheduled check, even if it already checked during that hour. A paused or out-of-hours schedule still waits; **Refresh now** can run the check manually.
 

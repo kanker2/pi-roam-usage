@@ -415,6 +415,47 @@
 .codeActivity section {
 	min-inline-size: 0;
 }
+.pushTableScroll {
+	overflow-x: auto;
+}
+.pushTable {
+	inline-size: 100%;
+	border-collapse: collapse;
+	font-size: var(--type-secondary);
+	line-height: var(--leading-secondary);
+	white-space: nowrap;
+}
+.pushTable :is(th, td) {
+	padding-block: calc(var(--row-space) / 2);
+	padding-inline-end: var(--gap);
+	text-align: start;
+	vertical-align: top;
+}
+.pushTable tr > :last-child {
+	padding-inline-end: 0;
+}
+.pushTable thead {
+	color: var(--semantic-color-text-secondary);
+}
+.pushTable th {
+	font-weight: var(--selected);
+}
+.pushBranch {
+	inline-size: 40%;
+}
+.pushTable :is(th, td).pushNumber {
+	/* Size to the contents, leaving the rest of the table for the two text columns. */
+	inline-size: 1%;
+	text-align: end;
+}
+.pushText {
+	display: block;
+	/* Let the headers set minimum widths; long names must not widen the table. */
+	inline-size: 0;
+	min-inline-size: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
 /* A commit keeps its diff icon in its own column beside the hash at every width. */
 @container (width < 31rem) {
 	.activityRow.commitRow {

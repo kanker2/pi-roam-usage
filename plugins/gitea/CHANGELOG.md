@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.2.8] - 2026-12-28
+
+- Show each branch once in a compact push table. Each push keeps its own actor, reported commit count and age.
+
 ## [0.2.7] - 2026-12-28
 
 - Add a 30-day default-branch commit chart beside stars, issues and PRs, with its own **Commit chart** option in **Activity display**. The chart shows gaps when a refresh cannot complete the read within 10 pages.
