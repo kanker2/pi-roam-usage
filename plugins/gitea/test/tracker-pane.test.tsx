@@ -401,12 +401,13 @@ it("uses a write-only token and validates the instance origin before connecting"
 	await user.type(instance, origin);
 	const tls = screen.getByRole("checkbox", { name: "Allow self-signed TLS" });
 	assert.equal(tls.getAttribute("aria-checked"), "false");
+	assert.ok(screen.getByText(/automatically accepts certificate renewals/));
 	await user.click(tls);
 	await user.click(screen.getByRole("button", { name: "Connect" }));
 	await screen.findByText(/Connected as rui/);
 	assert.deepEqual(connections, [{ origin, token: "fixture-token", allowInsecureTls: true, binding: "" }]);
 	assert.equal(screen.getByLabelText<HTMLInputElement>("Access token").value, "");
-	assert.equal((await screen.findByText(/current connection allows self-signed TLS/)) !== null, true);
+	assert.equal((await screen.findByText(/saved certificate.*takes precedence/)) !== null, true);
 	await screen.findByRole("option", { name: "team/new" });
 });
 

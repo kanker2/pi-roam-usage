@@ -376,11 +376,16 @@ export async function inspectCertificate(
 	});
 }
 
+// A saved PEM is always an exact leaf pin, even if it has a CA bit. Only
+// the separately validated operator certificate allows a different leaf.
+export type Trust = string | X509Certificate;
+
 // Native fetch does not expose a per-request trust store. The explicit-CA
 // transport deliberately uses a direct, unpooled HTTPS connection and the
 // default Node certificate chain and hostname checks, with only this anchor.
-function withCa(ca: string): typeof fetch {
-	const pin = new X509Certificate(ca).raw;
+function withCa(trust: Trust): typeof fetch {
+	const ca = trust instanceof X509Certificate ? trust.toString() : validateCa(trust);
+	const pin = trust instanceof X509Certificate ? undefined : new X509Certificate(ca).raw;
 	return (input, init) =>
 		new Promise<Response>((resolve, reject) => {
 			if (typeof input !== "string") throw new ApiError("invalid");
@@ -391,12 +396,12 @@ function withCa(ca: string): typeof fetch {
 				{
 					agent: false,
 					ca,
-					// Trust the captured server leaf even when issued by a local CA
-					// whose chain is unavailable. Also require an exact DER match.
+					// The sole anchor can be a private intermediate or a pinned leaf.
 					allowPartialTrustChain: true,
 					rejectUnauthorized: true,
 					checkServerIdentity: (host, peer) =>
-						checkServerIdentity(host, peer) ?? (pin.equals(peer.raw) ? undefined : new ApiError("invalid")),
+						checkServerIdentity(host, peer) ??
+						(pin && !pin.equals(peer.raw) ? new ApiError("invalid") : undefined),
 					method: init?.method,
 					headers: Object.fromEntries(headers),
 					signal: init?.signal ?? undefined,
@@ -437,7 +442,7 @@ export class GiteaApi {
 		return this.#retry.authenticated;
 	}
 
-	constructor(origin: string, token: string, fetcher?: typeof fetch, ca?: string) {
+	constructor(origin: string, token: string, fetcher?: typeof fetch, ca?: Trust) {
 		this.#origin = normalizeOrigin(origin);
 		if (
 			typeof token !== "string" ||
@@ -448,7 +453,7 @@ export class GiteaApi {
 			throw new ApiError("invalid");
 		}
 		this.#token = token;
-		this.#fetch = ca === undefined ? (fetcher ?? fetch) : withCa(validateCa(ca));
+		this.#fetch = ca === undefined ? (fetcher ?? fetch) : withCa(ca);
 	}
 
 	async #send(

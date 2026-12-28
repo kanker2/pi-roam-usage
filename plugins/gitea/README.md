@@ -7,11 +7,24 @@ Choose **+ → Gitea Tracker** in a session to see recent issues, pull requests,
 ## Connect and choose repositories
 
 1. Open **Your preferences → Gitea Tracker** as a Pi owner.
-2. Enter the **HTTPS origin**, such as `https://git.example.com` or `https://gitea.local`. Use the server origin without a repository path. **Allow self-signed TLS** is unchecked by default. Enable it only if you trust the origin and the network used for the initial connection. On **Connect**, the Pi accepts and pins the certificate presented for that origin before sending the token. The certificate must match the hostname, and later requests must match the pin. After certificate rotation, reconnect to pin the replacement. For a server that issues short-lived certificates, configure the Pi server to trust its issuing CA and leave the checkbox off.
+2. Enter the **HTTPS origin**, such as `https://git.example.com` or `https://gitea.local`. Use the server origin without a repository path. Leave **Allow self-signed TLS** off for a normally trusted server or one with an issuing CA configured below. For a standalone self-signed certificate, enable it only on a trusted network. With this option and no configured CA, Pi checks the hostname and validity dates before sending the token. It remembers the certificate on a successful connection and requires the same one on later requests.
 3. Enter a Gitea personal access token in **Access token** and choose **Connect**. The tracker stores it on the Pi server using Pi Secrets. For tracking, use `read:user`, `read:repository` and `read:issue`. Forking and editing need `write:repository`. Personal repository creation needs `write:user` and `write:repository`; organisation repository creation needs `write:organization`. The account also needs permission for the operation.
 4. Search **Available repositories** by owner or name and move your selection to **Tracked repositories**. The list comes from the connected Gitea account. You can track up to 30 repositories.
 
 Pi owners share the connection, selection and refresh schedule. Confirming a reconnect or disconnect clears the selection, schedule and cached activity. Other session viewers cannot read the tracker data.
+
+## Trust a private certificate authority
+
+If Gitea renews its certificate regularly, the Pi server operator can trust its issuing certificate authority (CA) for that HTTPS origin. The tracker then accepts replacement certificates automatically after checking the chain and hostname. This works for existing connections, including those with a saved certificate. **Do not reconnect** to apply it.
+
+1. Obtain one public CA certificate (root or intermediate) from the administrator. Verify its SHA-256 fingerprint through an independent trusted channel. Never copy a private key or import a certificate from an unverified connection.
+2. In the Pi server’s data directory, create a temporary file in `gitea/` beside `tracker.json`. Use a regular file readable only by the Pi service account (mode `0600`). Write a JSON object with exactly these fields:
+   - `origin`: the exact HTTPS origin, for example `https://git.example.com:8443`. Use a lowercase hostname, omit port 443 and leave off the trailing slash.
+   - `ca`: the single PEM certificate as a JSON string, with newlines escaped as `\n`.
+   - `fingerprint`: the verified SHA-256 fingerprint of the CA certificate, in uppercase colon-separated hex as printed after `=` by `openssl x509 -in ca.pem -noout -fingerprint -sha256`.
+3. Rename the temporary file to `trust.json` in the same directory. The next operation uses the CA without changing the saved token, certificate, repositories or schedule. Choose **Refresh now** to check immediately.
+
+For this origin the configured CA takes precedence over both the checkbox and any saved certificate. Invalid configuration or an expired CA stops requests. Replace the file atomically before the CA expires or changes. Removing it restores the saved certificate check, or normal system trust if no certificate was saved. New connections made with a configured CA do not save a server certificate.
 
 ## Read recent activity
 
