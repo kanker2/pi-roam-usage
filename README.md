@@ -6,7 +6,7 @@ The Coding sidebar and **Model provider usage** session pane show Pi owners the 
 >
 > Our change: the sidebar shows what all sessions stored on the Pi would cost at API list prices (owners only). It reads the internal session databases of Pi Roam.
 >
-> Branches: `plugin` (default) is `upstream-plugin` plus our changes. To update, see [UPDATE.md](UPDATE.md).
+> Branches: `main` is stable, `dev` is in test. `upstream-plugin` holds the unchanged upstream folder. To update, see [UPDATE.md](UPDATE.md).
 
 [![Light-mode Subscriptions pane. Kiteforge AI has used 64% of its five-hour allowance and 27% of its weekly allowance. Mint Lantern has $48.60 in available credit.](https://rcarmo.github.io/pi-roam-plugins/assets/screenshots/subscriptions-pane.png)](https://rcarmo.github.io/pi-roam-plugins/assets/screenshots/subscriptions-pane.png)
 
