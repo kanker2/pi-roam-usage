@@ -13,7 +13,17 @@ export interface ApiCost {
 	readonly models: { name: string; cost: number }[];
 }
 
+let last: { readonly at: number; readonly dataDir: string; readonly cost: ApiCost } | undefined;
+
+/** Read at most once a minute: each session a person opens asks, and the read blocks the server. */
 export function readApiCost(dataDir: string): ApiCost {
+	if (last?.dataDir !== dataDir || Date.now() - last.at >= 60_000) {
+		last = { at: Date.now(), dataDir, cost: sumApiCost(dataDir) };
+	}
+	return last.cost;
+}
+
+function sumApiCost(dataDir: string): ApiCost {
 	const models = new Map<string, number>();
 	let read = 0;
 	let prompt = 0;
