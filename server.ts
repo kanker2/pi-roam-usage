@@ -45,6 +45,7 @@ import {
 	SubscriptionsWorkerReader,
 } from "./contract.ts";
 import { SubscriptionsModelUsage, SubscriptionsModelUsageWorker } from "./model-usage.ts";
+import { readApiCost } from "./api-cost.ts";
 import { createSubscriptionService, type ResolvedSubscriptionAccount } from "./service.ts";
 
 interface StoredSecretPayload {
@@ -346,6 +347,7 @@ export default defineFacet((host, self) => {
 					accounts: await service(providerId, refresh === true, () =>
 						runtime.value.host.root((server) => resolveOwnerAccounts(callCtx, server, providerId), callCtx),
 					),
+					apiCost: readApiCost(runtime.value.dataDir),
 				}),
 			};
 		},

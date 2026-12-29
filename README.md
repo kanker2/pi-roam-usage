@@ -1,3 +1,9 @@
+> Fork of [rcarmo/pi-roam-plugins](https://github.com/rcarmo/pi-roam-plugins), folder `plugins/subscriptions`, at `b0916c1` (MIT). This repository holds only this plugin.
+>
+> Our change: the sidebar shows what all sessions stored on the Pi would cost at API list prices (owners only). It reads the internal session databases of Pi Roam.
+>
+> Branches: `plugin` (default) is `upstream-plugin` plus our changes. To update, see [UPDATE.md](UPDATE.md).
+
 # Subscriptions
 
 The Coding sidebar and **Subscriptions** session pane show Pi owners the allowances, reset times and prepaid balances reported by their providers.
@@ -87,6 +93,6 @@ Usage details`"]
 ## Installation
 
 ```sh
-pi-roam plugin install git:github.com/rcarmo/pi-roam-plugins --yes
+pi-roam plugin install git:github.com/kanker2/pi-roam-subscriptions --yes
 pi-roam plugin on rcarmo.subscriptions
 ```

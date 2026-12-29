@@ -363,6 +363,7 @@ interface SubscriptionPollState {
 	readonly accounts: readonly SubscriptionAccount[];
 	readonly loading: boolean;
 	readonly error: string | undefined;
+	readonly apiCost?: ApiCost;
 	readonly now: number;
 	readonly refresh: () => void;
 	readonly refreshProvider: (providerId: ProviderId) => void;
@@ -373,7 +374,10 @@ type StoreSnapshot = {
 	readonly accounts: readonly SubscriptionAccount[];
 	readonly loading: boolean;
 	readonly error: string | undefined;
+	readonly apiCost?: ApiCost;
 };
+
+type ApiCost = import("./api-cost.ts").ApiCost;
 
 const INITIAL_STORE: StoreSnapshot = { checked: false, accounts: [], loading: false, error: undefined };
 let sharedSnapshot: StoreSnapshot = INITIAL_STORE;
@@ -397,7 +401,7 @@ function triggerSharedLoad(
 		list(
 			args: { refresh?: boolean; providerId?: ProviderId },
 			ctx: ReturnType<typeof withAbortSignal>,
-		): Promise<{ accounts: SubscriptionAccount[] }>;
+		): Promise<{ accounts: SubscriptionAccount[]; apiCost?: ApiCost }>;
 	},
 	manual: boolean,
 	targetProviderId?: ProviderId,
@@ -432,7 +436,7 @@ function triggerSharedLoad(
 						nextAccounts.splice(index < 0 ? nextAccounts.length : index, 0, replacement);
 					}
 				}
-				publishStore({ checked: true, accounts: nextAccounts, loading: false, error: undefined });
+				publishStore({ checked: true, accounts: nextAccounts, apiCost: res.apiCost, loading: false, error: undefined });
 			},
 			(err: unknown) => {
 				if (controller.signal.aborted && sharedInflight !== controller) return;
@@ -514,6 +518,7 @@ function useSubscriptionsData(enabled: boolean): SubscriptionPollState {
 		accounts: snap.accounts,
 		loading: snap.loading || (enabled && hold.kind === "loading" && snap.accounts.length === 0),
 		error: unavailableError,
+		apiCost: snap.apiCost,
 		now,
 		refresh: useCallback(() => {
 			if (clientRef.current !== undefined) triggerSharedLoad(clientRef.current, true);
@@ -789,6 +794,7 @@ function SubscriptionsBottomDockController({
 										onOpenPane={openPane}
 										state={state}
 									/>
+									{state.apiCost ? <ApiCostBlock cost={state.apiCost} /> : null}
 								</div>,
 								mount.slot,
 							)
@@ -796,6 +802,31 @@ function SubscriptionsBottomDockController({
 				</Fragment>
 			))}
 		</>
+	);
+}
+
+/** Local change: all sessions at API list prices. */
+function ApiCostBlock({ cost }: { readonly cost: ApiCost }) {
+	const { t } = useMessages(messages);
+	return (
+		<dl
+			className="subscriptions-pop-rows"
+			style={{ padding: "8px var(--sub-row-end) 0 var(--sub-row-start)" }}
+			title={t("apiCostHint")}
+		>
+			<div>
+				<dt>{t("apiCostTitle")}</dt>
+				<dd>
+					{fmtMoney("USD", cost.total)} · {t("apiCostCached", cost.cached)}
+				</dd>
+			</div>
+			{cost.models.map((model) => (
+				<div key={model.name}>
+					<dt>{model.name}</dt>
+					<dd>{fmtMoney("USD", model.cost)}</dd>
+				</div>
+			))}
+		</dl>
 	);
 }
 

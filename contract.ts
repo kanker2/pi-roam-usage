@@ -138,7 +138,10 @@ export const Subscriptions = subscriptionsPlugin.remote("subscriptions", {
 				refresh: opt(bool()),
 				providerId: opt(ProviderId),
 			}),
-			obj({ accounts: arr(SubscriptionAccountSchema) }),
+			obj({
+				accounts: arr(SubscriptionAccountSchema),
+				apiCost: opt(obj({ total: num(), cached: num(), models: arr(obj({ name: str(), cost: num() })) })),
+			}),
 		),
 	},
 });
