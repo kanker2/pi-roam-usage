@@ -8,7 +8,7 @@ Call the hook from the plugin's existing page controller, after its access and e
 
 ```tsx
 import { createPortal } from "react-dom";
-import { useRailSlots } from "../../shared/rail-slot/rail-slot.ts";
+import { useRailSlots } from "./shared/rail-slot/rail-slot.ts";
 
 function DockController() {
   const mounts = useRailSlots("example-status", 30);

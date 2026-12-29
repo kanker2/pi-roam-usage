@@ -3,7 +3,7 @@
 Use `LoadingStatus` when a pane or a meaningful part of it is waiting for data. It uses the same Pi Roam `WorkingMark` as chat and the session sidebar. The comet is decorative; the text tells people what is loading. Pi Roam supplies the light and dark marks and stops the animation with reduced motion.
 
 ```tsx
-import { LoadingStatus } from "../../shared/loading-status/loading-status.tsx";
+import { LoadingStatus } from "./shared/loading-status/loading-status.tsx";
 
 <LoadingStatus label={pending ? t("loadingReport") : undefined} />
 <section aria-busy={pending}>{report}</section>

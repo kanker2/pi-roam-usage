@@ -1,68 +1,92 @@
-# <picture><source media="(prefers-color-scheme: dark)" srcset="assets/icons/dark/brand.svg" /><img src="assets/icons/light/brand.svg" width="36" height="36" align="top" alt="" /></picture> pi-roam-plugins
+# Subscriptions
 
-Community and operator plugins for **Pi Roam** (`@earendil-works/pi-roam`). Every plugin ships with `"default": "off"`, so adding this repository once populates **Settings → This Pi → Plugins → Yours** as an opt-in catalogue where individual capabilities can be switched on or off live without restarting the server.
+The Coding sidebar and **Subscriptions** session pane show Pi owners the allowances, reset times and prepaid balances reported by their providers.
 
-Browse the full catalogue and planned roadmap at **[rcarmo.github.io/pi-roam-plugins](https://rcarmo.github.io/pi-roam-plugins/)**.
+[![Light-mode Subscriptions pane. Kiteforge AI has used 64% of its five-hour allowance and 27% of its weekly allowance. Mint Lantern has $48.60 in available credit.](https://rcarmo.github.io/pi-roam-plugins/assets/screenshots/subscriptions-pane.png)](https://rcarmo.github.io/pi-roam-plugins/assets/screenshots/subscriptions-pane.png)
 
-## Install
+## Check whether an allowance will last
 
-From the **Plugins** view in Pi Roam (**Add plugin**), enter `git:github.com/rcarmo/pi-roam-plugins`, or install from the CLI:
+Choose **+ → Subscriptions** in a session or run **Open subscriptions pane** from `Cmd+K` / `Ctrl+K`. Compare the percentage of the allowance used with the percentage of time elapsed in each window. The coloured gap shows how far ahead of or behind a steady pace you are. The thin line marks elapsed time in both the pane and the footer popover.
+
+In this example, Kiteforge AI is **ahead of pace** in its five-hour window (64% used, about 40% elapsed) and **behind pace** for the week (27% used, 50% elapsed). Both screenshots use fictional providers, original logos and sample data.
+
+**Forecast** estimates when you will reach the limit at the average rate since the window began. **Not before reset** means the allowance should last at that rate. Prepaid accounts show available credit and, where the provider reports it, spending this month. For local token counts and cost estimates, use **Usage**.
+
+In the session pane, **Send to Agent** previews the active provider’s quota percentages. It does not include other accounts, account names, credit balances or billing details.
+
+## Check the active account in the sidebar
+
+Open the ring beside **Inbox** to see how much of the current allowance remains. A thin reference line marks elapsed time in both the pane and the popover. The ring stays visible when you collapse the sidebar or hide its account list. Its popover names the allowance shown. It normally shows the primary window, switching if another window has reached its limit or is forecast to run out sooner. After a scheduled reset, the last reading remains until the provider confirms the new one.
+
+[![Dark-mode sidebar with the footer gauge expanded beside Inbox. The popover shows 36% of Kiteforge AI’s current allowance left and $48.60 in Mint Lantern credit.](https://rcarmo.github.io/pi-roam-plugins/assets/screenshots/subscriptions-footer.png)](https://rcarmo.github.io/pi-roam-plugins/assets/screenshots/subscriptions-footer.png)
+
+The sidebar puts the active account first. It follows the selected model in the conversation, focused subagent tab or New Session composer. Switching providers does not expand or collapse account cards. The sidebar and session pane remember your manual choices for each account until you reload the page. If the active provider has no account, use the session token chart in the same slot. Open it to see the run and any other accounts.
+
+Choose **Show in sidebar** or **Hide in sidebar** in the footer, or change **Show subscriptions in the sidebar** in **Your preferences → Subscriptions**. The list sits above the optional PowerToys host meters (`order: 20`). The list and footer stay hidden when there is neither an account nor an active model reading.
+
+## Read session token use without a quota account
+
+Each bar shows tokens from replies completed in that interval. Empty intervals leave gaps. The lower segment shows reported cache reads. **Other tokens** includes uncached input, cache writes and output.
+
+Hover or tap anywhere in the plot to see the interval in local time and its exact counts, including gaps. With the chart focused, use the arrow keys to move between intervals or Home and End to jump to the first or last. Escape dismisses the detail and keeps focus on the chart.
+
+The chart counts replies that completed in the last 12 hours, within the latest consecutive run for the selected provider account and model in this conversation. A request that started earlier counts if it completed in the window. A successful reply from another provider or model ends the stretch. Copied chat history and failed or aborted replies do not count. Changing the picker without sending a request does not change the recorded history.
+
+The chart updates after a reply is committed. If the pane reaches its history limit, the total is a lower bound. Older replies may be unavailable if their records identify only a provider family, rather than the account that served the request. The chart does not estimate allowances or costs. It is available to owners with Read access to the conversation and stays out of **Send to Agent** and agent tools.
+
+## Supported accounts
+
+Pi Roam finds configured model providers (`ModelProvider` things) in Global and other workspaces. It uses their `ProviderMark` icons to identify accounts.
+
+- GitHub Copilot and OpenCode Go report subscription limits. Anthropic and xAI require a subscription OAuth sign-in.
+- Mistral shows the monthly API allowance and the separate Vibe allowance when the billing endpoint reports them. These are allowances, not prepaid credits. The endpoint is in beta and may refuse your API key. Subscriptions skips accounts that require a model-specific key.
+- Radius, OpenRouter, DeepSeek, Moonshot AI and Moonshot AI CN report balances. Radius checks billing at this Pi’s configured gateway, including a configured custom HTTPS origin. If you change the gateway, sign in again before checking usage.
+- For **OpenAI** with **Sign in with ChatGPT**, select [ChatGPT usage](https://chatgpt.com/settings/usage). This opens the account signed in to ChatGPT in your browser, which may differ from the one in Pi Roam. This sign-in does not grant access to the Codex usage endpoint.
+- **OpenAI Codex** shows its own usage windows in Pi Roam. Subscriptions skips OpenAI and OpenAI Codex accounts that use API keys, including keys that override stored sign-ins.
+
+### Check Codex credits
+
+Expand an OpenAI Codex account to see its prepaid balance, monthly credits used and available reset credits. The monthly amount lists the reported cap or **No cap** only when OpenAI confirms it. Dated reset credits show up to eight upcoming expiries; those without a usable date still count towards the reported total. The footer popover shows the next recorded expiry.
+
+The server uses the same account-scoped OAuth sign-in for optional billing reads. A refused, slow or malformed detail read leaves the ordinary quota available. Subscriptions does not import cookies or redeem credits.
+
+## Refresh readings and check access
+
+The server queries providers and caches the results. Choose **Refresh subscriptions** to request an update. If a check fails temporarily, **Stale** marks the last successful reading. An explicit refusal to read usage clears the old numbers and shows **Unavailable**.
+
+API keys and OAuth tokens stay on the server. In Code Mode, `rcarmo__subscriptions__status` returns details only for providers the session has permission to **Use**. Agents can open or close the session pane with `rcarmo__subscriptions__pane__open` and `rcarmo__subscriptions__pane__close`.
+
+```mermaid
+---
+config:
+  flowchart:
+    curve: step
+    rankSpacing: 34
+    nodeSpacing: 28
+---
+flowchart LR
+  APIs["`**Provider APIs**
+Usage and credits`"]
+  Service["`**Pi Roam server**
+Poll and cache usage`"]
+  APIs <--> Service
+  subgraph Client["Browser"]
+    Tracker["`**Active model**
+Select provider`"]
+    Footer["`**Footer gauge**
+Allowance or credit`"]
+    Rail["`**Sidebar**
+Account meters`"]
+    Pane["`**Session pane**
+Usage details`"]
+    Tracker --> Footer & Rail & Pane
+  end
+  Service -->|"Owner only"| Tracker
+```
+
+## Installation
 
 ```sh
 pi-roam plugin install git:github.com/rcarmo/pi-roam-plugins --yes
-pi-roam plugin on rcarmo.themes rcarmo.powertoys rcarmo.subscriptions
+pi-roam plugin on rcarmo.subscriptions
 ```
-
-For declarative configuration in `pi.json`:
-
-```json
-{
-  "plugins": {
-    "sources": ["git:github.com/rcarmo/pi-roam-plugins"],
-    "on": ["rcarmo.themes", "rcarmo.powertoys", "rcarmo.subscriptions"]
-  }
-}
-```
-
-## Available plugins
-
-The [catalogue](https://rcarmo.github.io/pi-roam-plugins/) lists current versions. It puts the latest change to any file in each plugin’s directory first, including code, tests and documentation. If several plugins change together, the most recent version change breaks the tie.
-
-| Icon | Plugin | ID | What you can do |
-|---|---|---|---|
-| <picture><source media="(prefers-color-scheme: dark)" srcset="assets/icons/dark/drawio.svg" /><img src="assets/icons/light/drawio.svg" width="32" height="32" alt="" /></picture> | [Draw.io](plugins/drawio/) | `rcarmo.drawio` | Edit Draw.io diagrams in Files and inspect their structure from Code Mode. |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="assets/icons/dark/dream.svg" /><img src="assets/icons/light/dream.svg" width="32" height="32" alt="" /></picture> | [Dream](plugins/dream/) | `rcarmo.dream` | Search indexed notes and review passages with revision citations. |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="assets/icons/dark/editor.svg" /><img src="assets/icons/light/editor.svg" width="32" height="32" alt="" /></picture> | [Editor](plugins/editor/) | `rcarmo.editor` | Edit local and remote files with syntax highlighting, Markdown preview and optional Vim bindings. |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="assets/icons/dark/gitea.svg" /><img src="assets/icons/light/gitea.svg" width="32" height="32" alt="" /></picture> | [Gitea Tracker](plugins/gitea/) | `rcarmo.gitea` | Track recent issues, pull requests and daily activity on a self-hosted Gitea instance. Create, fork or edit repositories with confirmation. |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="assets/icons/dark/github.svg" /><img src="assets/icons/light/github.svg" width="32" height="32" alt="" /></picture> | [GitHub Tracker](plugins/github/) | `rcarmo.github` | Track recent issues, pull requests and 30 days of repository activity. |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="assets/icons/dark/goals.svg" /><img src="assets/icons/light/goals.svg" width="32" height="32" alt="" /></picture> | [Goals](plugins/goals/) | `rcarmo.goals` | Set an objective and limit the time, tokens and turns the agent can spend on it. |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="assets/icons/dark/images.svg" /><img src="assets/icons/light/images.svg" width="32" height="32" alt="" /></picture> | [Images](plugins/images/) | `rcarmo.images` | Inspect, edit and convert workspace images offline from Code Mode. |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="assets/icons/dark/notify.svg" /><img src="assets/icons/light/notify.svg" width="32" height="32" alt="" /></picture> | [Notify](plugins/notify/) | `rcarmo.notify` | Send session alerts through Pushover, Web Push or webhooks. |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="assets/icons/dark/office.svg" /><img src="assets/icons/light/office.svg" width="32" height="32" alt="" /></picture> | [Office](plugins/office/) | `rcarmo.office` | Read documents, spreadsheets, slides and delimited data, and generate files from Code Mode. |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="assets/icons/dark/plan.svg" /><img src="assets/icons/light/plan.svg" width="32" height="32" alt="" /></picture> | [Plan](plugins/plan/) | `rcarmo.plan` | Edit a shared session checklist and send the saved plan to the agent. |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="assets/icons/dark/portainer.svg" /><img src="assets/icons/light/portainer.svg" width="32" height="32" alt="" /></picture> | [Portainer](plugins/portainer/) | `rcarmo.portainer` | Inspect Docker hosts, stacks, containers and disk usage. Share a resource reference or host totals. |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="assets/icons/dark/powertoys.svg" /><img src="assets/icons/light/powertoys.svg" width="32" height="32" alt="" /></picture> | [PowerToys](plugins/powertoys/) | `rcarmo.powertoys` | Preview links and images, dictate into drafts, monitor system resources and inspect session timing. |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="assets/icons/dark/hydra.svg" /><img src="assets/icons/light/hydra.svg" width="32" height="32" alt="" /></picture> | [Hydra](plugins/hydra/) | `rcarmo.hydra` | Pair Linux hosts over Iroh without publishing ports. Inspect link history in the session pane. |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="assets/icons/dark/proxmox.svg" /><img src="assets/icons/light/proxmox.svg" width="32" height="32" alt="" /></picture> | [Proxmox](plugins/proxmox/) | `rcarmo.proxmox` | Inspect Proxmox VE nodes, guests and storage. Share a resource reference or cluster totals. |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="assets/icons/dark/sample.svg" /><img src="assets/icons/light/sample.svg" width="32" height="32" alt="" /></picture> | [Sample counter](plugins/sample/) | `rcarmo.sample` | Try a shared counter and see how a plugin implements a Thing. |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="assets/icons/dark/scheduler.svg" /><img src="assets/icons/light/scheduler.svg" width="32" height="32" alt="" /></picture> | [Scheduler](plugins/scheduler/) | `rcarmo.scheduler` | Schedule one-off or recurring agent prompts and shell scripts. |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="assets/icons/dark/subscriptions.svg" /><img src="assets/icons/light/subscriptions.svg" width="32" height="32" alt="" /></picture> | [Subscriptions](plugins/subscriptions/) | `rcarmo.subscriptions` | Check provider quotas, spending pace and prepaid credit. |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="assets/icons/dark/systemmap.svg" /><img src="assets/icons/light/systemmap.svg" width="32" height="32" alt="" /></picture> | [System Map](plugins/systemmap/) | `rcarmo.systemmap` | Trace connections on shared maps with live cursors and highlights. |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="assets/icons/dark/telemetry.svg" /><img src="assets/icons/light/telemetry.svg" width="32" height="32" alt="" /></picture> | [Telemetry](plugins/telemetry/) | `rcarmo.telemetry` | Export usage metrics to Carbon or VictoriaMetrics and query remote data. |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="assets/icons/dark/themes.svg" /><img src="assets/icons/light/themes.svg" width="32" height="32" alt="" /></picture> | [Themes](plugins/themes/) | `rcarmo.themes` | Choose colours for the interface, syntax highlighting and terminal. |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="assets/icons/dark/turnstile.svg" /><img src="assets/icons/light/turnstile.svg" width="32" height="32" alt="" /></picture> | [Turnstile](plugins/turnstile/) | `rcarmo.turnstile` | Sign in to existing Pi Roam accounts with passkeys or authenticator codes. |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="assets/icons/dark/usage.svg" /><img src="assets/icons/light/usage.svg" width="32" height="32" alt="" /></picture> | [Usage](plugins/usage/) | `rcarmo.usage` | Review 30 days of token use, cost and prompt caching. |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="assets/icons/dark/viewer.svg" /><img src="assets/icons/light/viewer.svg" width="32" height="32" alt="" /></picture> | [Viewer](plugins/viewer/) | `rcarmo.viewer` | Preview CAD models, SVG diagrams and HTML scenes in Files. |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="assets/icons/dark/webterm.svg" /><img src="assets/icons/light/webterm.svg" width="32" height="32" alt="" /></picture> | [Webterm](plugins/webterm/) | `rcarmo.webterm` | Use persistent terminals with scrollback search, inline graphics and prompt navigation. |
-
-## Development
-
-Check the [pane and collaboration matrix](PANE-CAPABILITIES.md) for agent tools, sharing limits and exceptions. See the [UX design patterns](https://rcarmo.github.io/pi-roam-plugins/design/) and [component previews](https://rcarmo.github.io/pi-roam-plugins/components/). The [contributor guide](shared/README.md) covers host controls and how to publish a shared component. Follow the [development checklist](AGENTS.md#session-panes-and-collaboration) when adding a pane.
-
-```sh
-bun install --frozen-lockfile --ignore-scripts
-bun run check && bun run test
-bun run build:site
-```
-
-Planned plugins are tracked in [GitHub Issues](https://github.com/rcarmo/pi-roam-plugins/issues). Visual and icon conventions are documented in [`DESIGN.md`](DESIGN.md) and [`AGENTS.md`](AGENTS.md).

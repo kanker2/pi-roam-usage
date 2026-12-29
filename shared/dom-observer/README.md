@@ -3,7 +3,7 @@
 Use `changesSubtree` in a web facet when a host element can move or disappear and the host has no equivalent subscription. It checks the roots and descendants of added and removed nodes, including a whole pane removed in one operation.
 
 ```ts
-import { changesSubtree } from "../../shared/dom-observer/changes.ts";
+import { changesSubtree } from "./shared/dom-observer/changes.ts";
 
 const observer = new MutationObserver((records) => {
     if (records.some((record) => changesSubtree(record, "[data-pane-tabs]"))) sync();

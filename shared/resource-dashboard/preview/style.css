@@ -1,4 +1,0 @@
-@import "../resource-dashboard.module.css";
-[data-example="resource-dashboard"] [aria-expanded="false"] svg {
-	transform: rotate(-90deg);
-}
