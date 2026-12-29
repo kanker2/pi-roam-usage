@@ -1,4 +1,4 @@
-// Web facet for `rcarmo.subscriptions`: contributes the owner-only frameless bottom sidebar meter,
+// Web facet for `model-provider.usage`: contributes the owner-only frameless bottom sidebar meter,
 // the permanent footer gauge beside Inbox (with a rich Context/Cache-style `Popover`),
 // the splittable session `SubscriptionsPane` (`SessionParts`), `Your preferences -> Subscriptions`, and ⌘K commands.
 
@@ -444,7 +444,7 @@ function triggerSharedLoad(
 					...sharedSnapshot,
 					accounts: sharedSnapshot.accounts.map((a) => (a.usage ? { ...a, stale: true } : a)),
 					loading: false,
-					error: err instanceof Error ? err.message : "Could not check subscriptions.",
+					error: err instanceof Error ? err.message : "Could not check usage.",
 				});
 			},
 		)

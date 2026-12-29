@@ -36,7 +36,7 @@ const CLIP_REFRESH_MS = 15_000;
 const MAX_IDENTITIES = PAGE * PAGES;
 type RequestIdentity = { provider: string; model: string };
 const RequestIdentityDoc = defineDoc<{ requests: Record<string, RequestIdentity> }>({
-	kind: "rcarmo.subscriptions.model-request-identities",
+	kind: "model-provider.usage.model-request-identities",
 	version: 1,
 	scope: "conversation",
 	history: "latest",
@@ -82,7 +82,7 @@ export const recordRequestIdentity = (current: () => OpenHarness | undefined) =>
 					for (const old of keys.slice(0, Math.max(0, keys.length - MAX_IDENTITIES))) delete data.requests[old];
 				}, ctx);
 			} catch (error) {
-				if (!ctx.abortSignal?.aborted) reportError("subscriptions: record model request identity", error, ctx);
+				if (!ctx.abortSignal?.aborted) reportError("model-provider.usage: record model request identity", error, ctx);
 			}
 		},
 	});

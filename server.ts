@@ -430,7 +430,7 @@ export default defineFacet((host, self) => {
 			admit: (_params, principal) =>
 				principal.kind === "worker"
 					? constant(allow({ session: principal.session }))
-					: constant(deny("rcarmo.subscriptions: worker reader only")),
+					: constant(deny("model-provider.usage: worker reader only")),
 		},
 	);
 });

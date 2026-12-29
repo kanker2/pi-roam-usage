@@ -1,18 +1,18 @@
-> Fork of [rcarmo/pi-roam-plugins](https://github.com/rcarmo/pi-roam-plugins), folder `plugins/subscriptions`, at `b0916c1` (MIT). This repository holds only this plugin.
+# Model provider usage
+
+The Coding sidebar and **Model provider usage** session pane show Pi owners the allowances, reset times and prepaid balances reported by their providers.
+
+> Fork of [rcarmo/pi-roam-plugins](https://github.com/rcarmo/pi-roam-plugins), folder `plugins/subscriptions`, at `b0916c1` (MIT). This repository holds only this plugin. It was renamed from `rcarmo.subscriptions` (Subscriptions) to `model-provider.usage` (Model provider usage).
 >
 > Our change: the sidebar shows what all sessions stored on the Pi would cost at API list prices (owners only). It reads the internal session databases of Pi Roam.
 >
 > Branches: `plugin` (default) is `upstream-plugin` plus our changes. To update, see [UPDATE.md](UPDATE.md).
 
-# Subscriptions
-
-The Coding sidebar and **Subscriptions** session pane show Pi owners the allowances, reset times and prepaid balances reported by their providers.
-
 [![Light-mode Subscriptions pane. Kiteforge AI has used 64% of its five-hour allowance and 27% of its weekly allowance. Mint Lantern has $48.60 in available credit.](https://rcarmo.github.io/pi-roam-plugins/assets/screenshots/subscriptions-pane.png)](https://rcarmo.github.io/pi-roam-plugins/assets/screenshots/subscriptions-pane.png)
 
 ## Check whether an allowance will last
 
-Choose **+ → Subscriptions** in a session or run **Open subscriptions pane** from `Cmd+K` / `Ctrl+K`. Compare the percentage of the allowance used with the percentage of time elapsed in each window. The coloured gap shows how far ahead of or behind a steady pace you are. The thin line marks elapsed time in both the pane and the footer popover.
+Choose **+ → Model provider usage** in a session or run **Open model usage pane** from `Cmd+K` / `Ctrl+K`. Compare the percentage of the allowance used with the percentage of time elapsed in each window. The coloured gap shows how far ahead of or behind a steady pace you are. The thin line marks elapsed time in both the pane and the footer popover.
 
 In this example, Kiteforge AI is **ahead of pace** in its five-hour window (64% used, about 40% elapsed) and **behind pace** for the week (27% used, 50% elapsed). Both screenshots use fictional providers, original logos and sample data.
 
@@ -28,7 +28,7 @@ Open the ring beside **Inbox** to see how much of the current allowance remains.
 
 The sidebar puts the active account first. It follows the selected model in the conversation, focused subagent tab or New Session composer. Switching providers does not expand or collapse account cards. The sidebar and session pane remember your manual choices for each account until you reload the page. If the active provider has no account, use the session token chart in the same slot. Open it to see the run and any other accounts.
 
-Choose **Show in sidebar** or **Hide in sidebar** in the footer, or change **Show subscriptions in the sidebar** in **Your preferences → Subscriptions**. The list sits above the optional PowerToys host meters (`order: 20`). The list and footer stay hidden when there is neither an account nor an active model reading.
+Choose **Show in sidebar** or **Hide in sidebar** in the footer, or change **Show model usage in the sidebar** in **Your preferences → Model provider usage**. The list sits above the optional PowerToys host meters (`order: 20`). The list and footer stay hidden when there is neither an account nor an active model reading.
 
 ## Read session token use without a quota account
 
@@ -45,22 +45,22 @@ The chart updates after a reply is committed. If the pane reaches its history li
 Pi Roam finds configured model providers (`ModelProvider` things) in Global and other workspaces. It uses their `ProviderMark` icons to identify accounts.
 
 - GitHub Copilot and OpenCode Go report subscription limits. Anthropic and xAI require a subscription OAuth sign-in.
-- Mistral shows the monthly API allowance and the separate Vibe allowance when the billing endpoint reports them. These are allowances, not prepaid credits. The endpoint is in beta and may refuse your API key. Subscriptions skips accounts that require a model-specific key.
+- Mistral shows the monthly API allowance and the separate Vibe allowance when the billing endpoint reports them. These are allowances, not prepaid credits. The endpoint is in beta and may refuse your API key. The plugin skips accounts that require a model-specific key.
 - Radius, OpenRouter, DeepSeek, Moonshot AI and Moonshot AI CN report balances. Radius checks billing at this Pi’s configured gateway, including a configured custom HTTPS origin. If you change the gateway, sign in again before checking usage.
 - For **OpenAI** with **Sign in with ChatGPT**, select [ChatGPT usage](https://chatgpt.com/settings/usage). This opens the account signed in to ChatGPT in your browser, which may differ from the one in Pi Roam. This sign-in does not grant access to the Codex usage endpoint.
-- **OpenAI Codex** shows its own usage windows in Pi Roam. Subscriptions skips OpenAI and OpenAI Codex accounts that use API keys, including keys that override stored sign-ins.
+- **OpenAI Codex** shows its own usage windows in Pi Roam. The plugin skips OpenAI and OpenAI Codex accounts that use API keys, including keys that override stored sign-ins.
 
 ### Check Codex credits
 
 Expand an OpenAI Codex account to see its prepaid balance, monthly credits used and available reset credits. The monthly amount lists the reported cap or **No cap** only when OpenAI confirms it. Dated reset credits show up to eight upcoming expiries; those without a usable date still count towards the reported total. The footer popover shows the next recorded expiry.
 
-The server uses the same account-scoped OAuth sign-in for optional billing reads. A refused, slow or malformed detail read leaves the ordinary quota available. Subscriptions does not import cookies or redeem credits.
+The server uses the same account-scoped OAuth sign-in for optional billing reads. A refused, slow or malformed detail read leaves the ordinary quota available. The plugin does not import cookies or redeem credits.
 
 ## Refresh readings and check access
 
-The server queries providers and caches the results. Choose **Refresh subscriptions** to request an update. If a check fails temporarily, **Stale** marks the last successful reading. An explicit refusal to read usage clears the old numbers and shows **Unavailable**.
+The server queries providers and caches the results. Choose **Refresh usage** to request an update. If a check fails temporarily, **Stale** marks the last successful reading. An explicit refusal to read usage clears the old numbers and shows **Unavailable**.
 
-API keys and OAuth tokens stay on the server. In Code Mode, `rcarmo__subscriptions__status` returns details only for providers the session has permission to **Use**. Agents can open or close the session pane with `rcarmo__subscriptions__pane__open` and `rcarmo__subscriptions__pane__close`.
+API keys and OAuth tokens stay on the server. In Code Mode, `model_provider__usage__status` returns details only for providers the session has permission to **Use**. Agents can open or close the session pane with `model_provider__usage__pane__open` and `model_provider__usage__pane__close`.
 
 ```mermaid
 ---
@@ -93,6 +93,6 @@ Usage details`"]
 ## Installation
 
 ```sh
-pi-roam plugin install git:github.com/kanker2/pi-roam-subscriptions --yes
-pi-roam plugin on rcarmo.subscriptions
+pi-roam plugin install git:github.com/kanker2/pi-roam-usage --yes
+pi-roam plugin on model-provider.usage
 ```

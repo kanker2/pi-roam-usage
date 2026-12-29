@@ -1,4 +1,4 @@
-// English strings for `rcarmo.subscriptions`.
+// English strings for `model-provider.usage`.
 
 import { sendLabels } from "./shared/send-to-agent/messages.ts";
 import { subscriptionsPlugin } from "./plugin.ts";
@@ -9,18 +9,18 @@ export const messages = subscriptionsPlugin.messages({
 		sendProvider: (provider: string) => `Active provider: ${provider}.`,
 		sendQuotaUsed: (number: number, length: string, used: string) =>
 			`Quota window ${number}${length ? ` (${length})` : ""}: ${used} used.`,
-		ownerOnly: "Subscriptions are available only to Pi owners.",
-		title: "Subscriptions",
+		ownerOnly: "Model provider usage is available only to Pi owners.",
+		title: "Model provider usage",
 		apiCostTitle: "API equivalent",
 		apiCostCached: (percent: number) => `${percent}% cached`,
 		apiCostHint: "All sessions stored on this Pi, at API list prices. An estimate, not a bill.",
 		sectionLead: "Owner-only provider subscription window, pacing, and prepaid credit meters.",
-		railShowLabel: "Show subscriptions in the sidebar",
-		railShowDescription: "Pin a fixed subscription meter pane at the bottom of the Coding sidebar above the footer.",
-		commandOpenPane: "Open subscriptions pane",
-		commandToggleSidebar: "Toggle sidebar subscriptions",
-		commandOpenSettings: "Open subscriptions settings…",
-		refreshLabel: "Refresh subscriptions",
+		railShowLabel: "Show model usage in the sidebar",
+		railShowDescription: "Pin a fixed usage meter pane at the bottom of the Coding sidebar above the footer.",
+		commandOpenPane: "Open model usage pane",
+		commandToggleSidebar: "Toggle sidebar model usage",
+		commandOpenSettings: "Open model usage settings…",
+		refreshLabel: "Refresh usage",
 		openPaneLabel: "Open in split pane",
 		showSidebarPane: "Show in sidebar",
 		hideSidebarPane: "Hide in sidebar",
@@ -43,8 +43,8 @@ export const messages = subscriptionsPlugin.messages({
 		modelUsageRecordedAtLeast: (tokens: string) => `At least ${tokens} in the last 12 hours`,
 		modelUsageTotal: (tokens: string, model: string) => `${tokens} for ${model} in the last 12 hours`,
 		modelUsageTotalAtLeast: (tokens: string, model: string) => `At least ${tokens} for ${model} in the last 12 hours`,
-		unmeteredActive: "No meter for the active provider. View other subscriptions.",
-		couldNotCheck: "Could not check subscriptions.",
+		unmeteredActive: "No meter for the active provider. View other accounts.",
+		couldNotCheck: "Could not check usage.",
 		noAccounts: "No supported subscription or credit accounts connected.",
 		legendPrefix: "Coloured gap:",
 		legendAhead: "ahead of pace",

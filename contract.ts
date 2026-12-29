@@ -1,4 +1,4 @@
-// Shared wire contract, data schemas, and personal preferences for `rcarmo.subscriptions`.
+// Shared wire contract, data schemas, and personal preferences for `model-provider.usage`.
 
 import {
 	arr,

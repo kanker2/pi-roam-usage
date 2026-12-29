@@ -164,7 +164,7 @@ export function createSubscriptionService(options: SubscriptionServiceOptions) {
 			if (err instanceof SubscriptionUsageError) {
 				retryMs = (err.retryAfterSeconds ?? 0) * 1000;
 			}
-			const rawMessage = err instanceof SubscriptionUsageError ? err.message : "Unable to check subscriptions.";
+			const rawMessage = err instanceof SubscriptionUsageError ? err.message : "Unable to check usage.";
 			const refused = err instanceof SubscriptionAccessError;
 			// Invalidate even if the request loses its Use grant or credential before publication.
 			if (refused && cache.get(cred.providerId)?.key === key) cache.delete(cred.providerId);

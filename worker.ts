@@ -1,5 +1,5 @@
-// Worker facet for `rcarmo.subscriptions`: exposes `rcarmo__subscriptions__status` (redacted quota windows,
-// pacing, and prepaid balances), `rcarmo__subscriptions__pane__open`, and `rcarmo__subscriptions__pane__close` in Code Mode.
+// Worker facet for `model-provider.usage`: exposes `model_provider__usage__status` (redacted quota windows,
+// pacing, and prepaid balances), `model_provider__usage__pane__open`, and `model_provider__usage__pane__close` in Code Mode.
 
 import { arr, bool, contribute, defineFacet, lit, obj, opt, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
 import { ProviderId } from "@earendil-works/pi-roam/v1/providers";
@@ -18,7 +18,7 @@ export default defineFacet((host: import("@earendil-works/pi-roam/v1").FacetHost
 		const harness = self.registry(SessionHarness);
 
 		const statusTool = defineTool({
-			name: "rcarmo__subscriptions__status",
+			name: "model_provider__usage__status",
 			description:
 				"Read this session’s available AI provider subscription quota windows, remaining percentages, reset times, and prepaid credit balances (redacted; zero credentials). For openai, usage is null: https://chatgpt.com/settings/usage shows the account signed in to your browser. Only openai-codex reports Codex limits.",
 			parameters: obj({
@@ -44,9 +44,9 @@ export default defineFacet((host: import("@earendil-works/pi-roam/v1").FacetHost
 		});
 
 		const openPaneTool = defineTool({
-			name: "rcarmo__subscriptions__pane__open",
+			name: "model_provider__usage__pane__open",
 			description:
-				"Open the Subscriptions quota & pacing side-pane beside the conversation for everyone viewing this session.",
+				"Open the Model provider usage quota & pacing side-pane beside the conversation for everyone viewing this session.",
 			parameters: obj({}),
 			structuredOutputSchema: obj({ opened: lit(true) }),
 			replay: "safe",
@@ -61,8 +61,8 @@ export default defineFacet((host: import("@earendil-works/pi-roam/v1").FacetHost
 		});
 
 		const closePaneTool = defineTool({
-			name: "rcarmo__subscriptions__pane__close",
-			description: "Close any open Subscriptions side-pane tabs in this session.",
+			name: "model_provider__usage__pane__close",
+			description: "Close any open Model provider usage side-pane tabs in this session.",
 			parameters: obj({}),
 			structuredOutputSchema: obj({ closed: lit(true) }),
 			replay: "unsafe",
@@ -75,9 +75,9 @@ export default defineFacet((host: import("@earendil-works/pi-roam/v1").FacetHost
 		const extension = defineExtension({
 			name: subscriptionsPlugin.id("extension"),
 			namespace: {
-				name: "rcarmo__subscriptions",
+				name: "model_provider__usage",
 				description:
-					"Provider subscription & credit meters: inspect quota windows, remaining percentages, and open or close the Subscriptions pane.",
+					"Provider subscription & credit meters: inspect quota windows, remaining percentages, and open or close the Model provider usage pane.",
 			},
 			hooks: [recordRequestIdentity(() => harness.value)],
 			tools: [statusTool, openPaneTool, closePaneTool],

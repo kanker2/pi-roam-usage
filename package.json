@@ -1,5 +1,5 @@
 {
-	"name": "@rcarmo/pi-roam-plugin-subscriptions",
+	"name": "pi-roam-usage",
 	"version": "0.1.19",
 	"description": "Provider subscription window, pacing, and prepaid credit meters for Pi Roam with a sidebar dock, footer gauge, and session split pane.",
 	"type": "module",
@@ -7,7 +7,7 @@
 	"keywords": [
 		"pi-roam-plugin"
 	],
-	"homepage": "https://rcarmo.github.io/pi-roam-plugins/plugins/subscriptions/",
+	"homepage": "https://github.com/kanker2/pi-roam-usage",
 	"exports": {
 		"./contract": "./contract.ts",
 		"./contract.web": "./contract.web.ts"

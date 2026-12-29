@@ -1,11 +1,11 @@
-// Session pane identity and browser-page state for `rcarmo.subscriptions`.
+// Session pane identity and browser-page state for `model-provider.usage`.
 
 import type { ProviderId } from "@earendil-works/pi-roam/v1/providers";
 import { plugin } from "@earendil-works/pi-roam/v1/web";
 
-const subscriptionsWeb = plugin("rcarmo.subscriptions");
+const subscriptionsWeb = plugin("model-provider.usage");
 
-/** The session-area Subscriptions split/tab pane (`~side/rcarmo.subscriptions.pane`). */
+/** The session-area Subscriptions split/tab pane (`~side/model-provider.usage.pane`). */
 export const SubscriptionsPane = subscriptionsWeb.sidePart<undefined>("pane");
 
 /** A manual choice, keyed by provider account and shared by the dock and session pane. */
